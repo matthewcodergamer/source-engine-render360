@@ -315,6 +315,9 @@
       }
 
       function render360ShowFailure(title, detail) {
+        // The first report names the real reason. The ones after it ("native
+        // code called abort()", "stalled") are only its consequences.
+        if (render360Failed) return;
         render360Failed = true;
         if (render360SplashTimer) clearTimeout(render360SplashTimer);
         document.getElementById('r360-error-title').textContent = title;
@@ -336,6 +339,8 @@
         if (line.indexOf('[Render360 WebGL] context lost') >= 0) {
           render360ShowFailure('iPhone ran out of graphics memory',
             'iOS took the graphics context away while Portal was loading textures. Close other tabs and apps, then open Portal again. Copy diagnostics helps tune the next build.');
+        } else if (line.indexOf('[Render360 engine error]') >= 0) {
+          render360ShowFailure('Portal stopped', line.slice(line.indexOf('[Render360 engine error]') + 24).trim());
         } else if (line.indexOf('[Render360 iOS guard]') >= 0) {
           render360ShowFailure('Safari ran out of memory',
             'iOS closed the game to free memory, so it was stopped instead of restarting in a loop. Close other tabs and apps, then open Portal again.');
