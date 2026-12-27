@@ -139,6 +139,8 @@ const GLMTexFormatDesc g_formatDescTable[] =
 	
 	// _Q8W8V8U8 we just pass through as RGBA bytes.  Shader does scale/bias fix
 	{ "_Q8W8V8U8",		D3DFMT_Q8W8V8U8,		GL_RGBA8,							0,									GL_BGRA,				GL_UNSIGNED_INT_8_8_8_8_REV,	1, 4 },		// straight ripoff of D3DFMT_A8R8G8B8
+	// Advertised as supported but missing here, so loading such a texture aborted the game.
+	{ "_X8L8V8U8",		D3DFMT_X8L8V8U8,		GL_RGBA8,							0,									GL_BGRA,				GL_UNSIGNED_INT_8_8_8_8_REV,	1, 4 },		// straight ripoff of D3DFMT_A8R8G8B8
 
 	// U8V8 is exposed to the client as 2-bytes per texel, but we download it as 3-byte RGB.
 	// WriteTexels needs to do that conversion from rg8 to rgb8 in order to be able to download it correctly
@@ -488,6 +490,10 @@ GLMTexLayout *CGLMTexLayoutTable::NewLayoutRef( GLMTexLayoutKey *pDesiredKey )
 	//bool					compression = (formatDesc->m_chunkSize > 1) != 0;
 	if (!formatDesc)
 	{
+#ifdef __EMSCRIPTEN__
+		// Name the format: a bare abort() told the player nothing.
+		Error( "ToGL: no texture layout for D3D format %d (%dx%d)\n", (int)key->m_texFormat, key->m_xSize, key->m_ySize );
+#endif
 		GLMStop();	// bad news
 	}
 

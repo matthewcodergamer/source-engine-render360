@@ -49,6 +49,7 @@
 #define D3DToGL_AddHexComments					0x0020		// Include hex comments in the code for debugging
 #define D3DToGL_PutHexCommentsAfterLines		0x0040		// If D3DToGL_AddHexComments is set, this puts the codes to the right, rather than on separate lines
 #define D3DToGL_GeneratingDebugText				0x0080		// This tells it that we're just getting info for debugging so go easy on asserts and errors
+#define D3DToGL_OptionSRGBReadFromRT			0x2000		// Let 2D samplers decode sRGB in the shader (sRGB reads from render targets)
 #define D3DToGL_OptionSRGBWriteSuffix			0x0400		// Tack sRGB conversion suffix on to pixel shaders
 #define D3DToGL_OptionGenerateBoneUniformBuffer	0x0800		// if enabled, the vertex shader "bone" registers (all regs DXABSTRACT_VS_FIRST_BONE_SLOT and higher) will be separated out into another uniform buffer (vcbone)
 #define D3DToGL_OptionUseBindlessTexturing		0x1000
@@ -79,6 +80,8 @@ private:
 	bool	m_bDoFixupY;				// set D3DToGL_OptionDoFixupZ
 	bool	m_bDoUserClipPlanes;		// set D3DToGL_OptionDoUserClipPlanes
 	bool	m_bSpew;					// set D3DToGL_OptionSpew
+	bool	m_bSRGBReadFromRT;			// set D3DToGL_OptionSRGBReadFromRT
+	uint32	m_nSRGBReadSamplerMask;		// samplers that went through SampleRT()
 	bool	m_bGenerateSRGBWriteSuffix;	// set D3DToGL_OptionSRGBWriteSuffix
 	bool	m_bGenerateBoneUniformBuffer;
 	bool	m_bUseBindlessTexturing;
@@ -247,6 +250,7 @@ private:
 	void Handle_DP2ADD();
 	void Handle_SINCOS();
 	void Handle_LRP( uint32 nInstruction );
+	void AddSRGBReadFromRT( uint32 nSampler, const char *pDestReg );
 	void Handle_TEX( uint32 dwToken, bool bIsTexLDL );
 	void Handle_TexLDD( uint32 nInstruction );
 	void Handle_TexCoord();

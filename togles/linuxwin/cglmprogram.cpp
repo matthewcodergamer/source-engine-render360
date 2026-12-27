@@ -854,14 +854,16 @@ bool CGLMShaderPair::ValidateProgramPair()
 			m_locFragmentFakeSRGBEnable = gGL->glGetUniformLocation( m_program, "flSRGBWrite" );
 			m_fakeSRGBEnableValue = -1.0f;
 
-			#ifdef __EMSCRIPTEN__
-				m_fakeSRGBEnableValue = 1.0f;
-				gGL->glUniform1f(m_locFragmentFakeSRGBEnable, m_fakeSRGBEnableValue);
-			#endif
+			m_bHasSRGBRead = false;
 
 			for (int sampler = 0; sampler < 16; sampler++)
 			{
 				char tmp[16];
+				sprintf( tmp, "flSRGBRead%d", sampler );
+				m_locSRGBRead[sampler] = gGL->glGetUniformLocation( m_program, tmp );
+				m_flSRGBRead[sampler] = -1.0f;
+				m_bHasSRGBRead |= m_locSRGBRead[sampler] >= 0;
+
 				sprintf( tmp, "sampler%d", sampler );	// sampler0 .. sampler1.. etc
 
 				GLint nLoc = gGL->glGetUniformLocation( m_program, tmp );
@@ -887,6 +889,9 @@ bool CGLMShaderPair::ValidateProgramPair()
 			m_locFragmentParams = -1;
 			m_locFragmentFakeSRGBEnable = -1;
 			m_fakeSRGBEnableValue = -999;
+
+			memset( m_locSRGBRead, 0xFF, sizeof(m_locSRGBRead) );
+			m_bHasSRGBRead = false;
 
 			memset( m_locSamplers, 0xFF, sizeof(m_locSamplers) );
 

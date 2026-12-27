@@ -2529,6 +2529,21 @@ void D3DToGL::Handle_LRP( uint32 nInstruction )
 }
 
 
+// WebGL has no sRGB decode switch per sampler and its render targets are plain RGBA8, so
+// a shader that reads one with D3DSAMP_SRGBTEXTURE set has to do the conversion itself.
+// GLMContext sets flSRGBReadN per draw (see glmgr_flush.inl).
+void D3DToGL::AddSRGBReadFromRT( uint32 nSampler, const char *pDestReg )
+{
+	if ( !m_bSRGBReadFromRT || m_bVertexShader )
+		return;
+
+	char szReg[64];
+	GetParamNameWithoutSwizzle( pDestReg, szReg, sizeof( szReg ) );
+	m_nSRGBReadSamplerMask |= 1 << nSampler;
+	PrintToBufWithIndents( *m_pBufALUCode, "if ( flSRGBRead%d > 0.5 ) { %s.xyz = pow( max( %s.xyz, vec3( 0.0 ) ), vec3( 2.2 ) ); }\n", nSampler, szReg, szReg );
+}
+
+
 void D3DToGL::Handle_TEX( uint32 dwToken, bool bIsTexLDL )
 {
 	char pDestReg[64], pSrc0Reg[64], pSrc1Reg[64];
@@ -2573,11 +2588,13 @@ void D3DToGL::Handle_TEX( uint32 dwToken, bool bIsTexLDL )
 
 			CUtlString s4DProjCoords = EnsureNumSwizzleComponents( pSrc0Reg, 4 ); // Ensure vec4 variant
 			PrintToBufWithIndents( *m_pBufALUCode, "%s = textureProj( %s, %s );\n", pDestReg, pSrc1Reg, s4DProjCoords.String() );
+			AddSRGBReadFromRT( dwSrc1Token & D3DSP_REGNUM_MASK, pDestReg );
 		}
 		else
 		{
 			CUtlString sCoordVar = EnsureNumSwizzleComponents( pSrc0Reg, bIsShadowSampler ? 3 : 2 );
 			PrintToBufWithIndents( *m_pBufALUCode, "%s = texture( %s, %s );\n", pDestReg, pSrc1Reg, sCoordVar.String() );
+			AddSRGBReadFromRT( dwSrc1Token & D3DSP_REGNUM_MASK, pDestReg );
 		}
 	}
 	else if ( nSamplerType == SAMPLER_TYPE_3D )
@@ -3195,6 +3212,8 @@ int D3DToGL::TranslateShader( uint32* code, CUtlBuffer *pBufDisassembledCode, bo
 	m_bPutHexCodesAfterLines = (options & D3DToGL_PutHexCommentsAfterLines) != 0;
 	m_bGeneratingDebugText = (options & D3DToGL_GeneratingDebugText) != 0;
 	m_bGenerateSRGBWriteSuffix = (options & D3DToGL_OptionSRGBWriteSuffix) != 0;
+	m_bSRGBReadFromRT = (options & D3DToGL_OptionSRGBReadFromRT) != 0;
+	m_nSRGBReadSamplerMask = 0;
 
 	m_NumIndentTabs = 1; // start code indented one tab
 	m_nLoopDepth = 0;
@@ -3694,6 +3713,14 @@ int D3DToGL::TranslateShader( uint32* code, CUtlBuffer *pBufDisassembledCode, bo
 		// R500 Hookup
 		// Set this guy to 1 when the sRGBWrite state is true, otherwise 0
 		StrcatToHeaderCode( "uniform float flSRGBWrite;\n" );
+	}
+
+	for ( int i = 0; i < 16; i++ )
+	{
+		if ( m_nSRGBReadSamplerMask & ( 1 << i ) )
+		{
+			PrintToBuf( *m_pBufHeaderCode, "uniform float flSRGBRead%d;\n", i );
+		}
 	}
 
 	PrintToBuf( *m_pBufHeaderCode, "\n" );

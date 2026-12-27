@@ -44,6 +44,15 @@ void GLMRendererInfo::Init( GLMRendererInfoFields *info )
         m_info.m_hasGammaWrites = true;
 	m_info.m_cantAttachSRGB = false;
 
+#ifdef __EMSCRIPTEN__
+	// WebGL cannot switch sRGB encoding off for an sRGB attachment, so an sRGB render
+	// target would also encode the passes that write gamma values themselves (blur,
+	// bloom, sprites). Keep render targets plain and do the conversion in the shader,
+	// only when D3DRS_SRGBWRITEENABLE / D3DSAMP_SRGBTEXTURE ask for it.
+	m_info.m_hasGammaWrites = false;
+	m_info.m_cantAttachSRGB = true;
+#endif
+
         // If you haven't created a GL context by now (and initialized gGL), you're about to crash.
 
         m_info.m_hasMixedAttachmentSizes = gGL->m_bHave_GL_EXT_framebuffer_object;
