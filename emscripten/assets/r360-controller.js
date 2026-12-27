@@ -34,8 +34,9 @@
 
   // Two mappings. "game" drives Portal; "menu" drives Source's menus and
   // dialogs: the stick moves the selection, A/Start accept, B/Pause go back.
-  // The mode follows the game: menu on the background map and while paused,
-  // game once a real map loads.
+  // The mode follows the engine, which reports whether a menu is up
+  // (appframework/sdlmgr.cpp); until its first report it is guessed from the
+  // map being loaded.
   const MENU_KEYS = { a: 'ENTER', start: 'ENTER', x: 'ENTER', b: 'ESC', y: null, back: 'ESC',
     lb: 'LEFT', rb: 'RIGHT', lt: null, rt: null };
   let mode = 'menu';
@@ -78,6 +79,8 @@
     #r360c button { border-radius: 999px; }
     /* Face buttons are short pills (50x41), not circles or ellipses. */
     #r360c button.r360c-face { border-radius: 999px; }
+    /* Menus: only what drives them, clear of the menu text on the left. */
+    #r360c[data-mode="menu"] button:not([data-id="pause"]):not([data-id="a"]):not([data-id="b"]) { display: none; }
     #r360c button.r360c-down { transform: scale(.94); background: rgba(var(--bd), .7); border-color: rgba(255,255,255,.55); }
     .r360c-gray  { --bg: 27,28,32;  --bd: 60,62,68; }
     .r360c-amber { --bg: 52,40,22;  --bd: 120,94,48; }
@@ -179,7 +182,7 @@
         keyEvent('keydown', spec.key);
         keyEvent('keyup', spec.key);
         releaseAll();
-        if (inMap) setMode(mode === 'game' ? 'menu' : 'game');
+        if (inMap) guessMode(mode === 'game' ? 'menu' : 'game');
         return;
       }
       if (mode === 'menu') {
@@ -188,7 +191,7 @@
           keyEvent('keydown', name);
           keyEvent('keyup', name);
           // Backing out of the pause menu returns to the game.
-          if (name === 'ESC' && inMap) setMode('game');
+          if (name === 'ESC' && inMap) guessMode('game');
         }
         return;
       }
@@ -380,6 +383,15 @@
     put(elements.b, fw, fh, cx + dx - fw / 2, cy - fh / 2);
     [w, h] = dims('rt'); put(elements.rt, w, h, cx - w / 2, cy - dy - fh / 2 - 12 * k - h);
 
+    if (mode === 'menu') {
+      // Select pad in the right corner with B and A above it, so the menu
+      // text (bottom left) and dialogs (centre) stay readable and tappable.
+      const left = W - M - sw;
+      put(stick, sw, sh, left, padTop);
+      put(elements.b, fw, fh, left + sw / 2 - 8 * k - fw, padTop - 14 * k - fh);
+      put(elements.a, fw, fh, left + sw / 2 + 8 * k, padTop - 14 * k - fh);
+    }
+
     // Move pad internals.
     stick.style.borderRadius = `${48 * k}px / ${46 * k}px`;
     const a = 9 * k;
@@ -415,6 +427,18 @@
     root.dataset.mode = mode;
     const label = stick.querySelector('.r360c-label');
     if (label) label.textContent = mode === 'menu' ? 'Select' : 'Move';
+    layout();
+  }
+
+  // The engine calls this whenever a menu opens or closes. From then on the
+  // guesses below are ignored, so tapping "Resume Game" works like Pause.
+  let engineReports = false;
+  window.render360ControllerMenu = (visible) => {
+    engineReports = true;
+    setMode(visible ? 'menu' : 'game');
+  };
+  function guessMode(next) {
+    if (!engineReports) setMode(next);
   }
 
   function apply() {
@@ -437,7 +461,7 @@
       /\bloaded\s+([A-Za-z0-9_]+)\.data\b/.exec(line);
     if (!match) return;
     inMap = !/^background/i.test(match[1]);
-    setMode(inMap ? 'game' : 'menu');
+    guessMode(inMap ? 'game' : 'menu');
     apply();
   };
 
@@ -456,6 +480,15 @@
   for (const type of ['pointerdown', 'touchstart']) {
     document.addEventListener(type, wake, { capture: true, passive: true });
   }
+
+  // Browsers follow every tap with a made-up mouse click. The game already got
+  // the touch, so that click would press menu items twice and fire the portal
+  // gun. The engine's own handlers run on a worker, too late to cancel it.
+  document.addEventListener('touchend', (event) => {
+    const target = event.target;
+    if (!event.cancelable || !target) return;
+    if (target.id === 'canvas' || root.contains(target)) event.preventDefault();
+  }, { capture: true, passive: false });
 
   function mount() {
     root.dataset.mode = mode;
