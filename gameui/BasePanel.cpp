@@ -1600,12 +1600,18 @@ CGameMenu *CBasePanel::RecursiveLoadGameMenu(KeyValues *datafile)
 {
 	CGameMenu *menu = new CGameMenu(this, datafile->GetName());
 
-	wchar_t *pString = g_pVGuiLocalize->Find( "#GameUI_Console" );
+#ifdef __EMSCRIPTEN__
+	// The browser build shows the menu the retail game has; -console brings the entry back.
+	if ( CommandLine()->FindParm( "-console" ) )
+#endif
+	{
+		wchar_t *pString = g_pVGuiLocalize->Find( "#GameUI_Console" );
 
-	if( pString )
-		menu->AddMenuItem("Console", V_wcsupr(pString), "OpenConsole", this);
-	else
-		menu->AddMenuItem("Console", "CONSOLE", "OpenConsole", this);
+		if( pString )
+			menu->AddMenuItem("Console", V_wcsupr(pString), "OpenConsole", this);
+		else
+			menu->AddMenuItem("Console", "CONSOLE", "OpenConsole", this);
+	}
 
 	bool bFoundServerBrowser = false;
 

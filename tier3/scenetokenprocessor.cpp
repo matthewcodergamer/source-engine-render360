@@ -14,11 +14,14 @@
 
 //-----------------------------------------------------------------------------
 // Purpose: Helper for parsing scene data file
+//  Not named CSceneTokenProcessor: the game modules link this library and have a
+//  smaller class of that name. With --allow-multiple-definition the two shared
+//  one g_TokenProcessor and this constructor overwrote the globals after it.
 //-----------------------------------------------------------------------------
-class CSceneTokenProcessor : public ISceneTokenProcessor
+class CChoreoSceneTokenProcessor : public ISceneTokenProcessor
 {
 public:
-	CSceneTokenProcessor();
+	CChoreoSceneTokenProcessor();
 
 	const char	*CurrentToken( void );
 	bool		GetToken( bool crossline );
@@ -35,7 +38,7 @@ private:
 	characterset_t	m_BreakSetIncludingColons;
 };
 
-CSceneTokenProcessor::CSceneTokenProcessor()
+CChoreoSceneTokenProcessor::CChoreoSceneTokenProcessor()
 {
 	CharacterSetBuild( &m_BreakSetIncludingColons, "{}()':" );
 }
@@ -44,12 +47,12 @@ CSceneTokenProcessor::CSceneTokenProcessor()
 // Purpose: 
 // Output : const char
 //-----------------------------------------------------------------------------
-const char *CSceneTokenProcessor::CurrentToken( void )
+const char *CChoreoSceneTokenProcessor::CurrentToken( void )
 {
 	return m_szToken;
 }
 
-const char *CSceneTokenProcessor::ParseNextToken (const char *data)
+const char *CChoreoSceneTokenProcessor::ParseNextToken (const char *data)
 {
 	unsigned char    c;
 	int             len;
@@ -127,7 +130,7 @@ skipwhite:
 // Input  : crossline - 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CSceneTokenProcessor::GetToken( bool crossline )
+bool CChoreoSceneTokenProcessor::GetToken( bool crossline )
 {
 	// NOTE: crossline is ignored here, may need to implement if needed
 	m_pBuffer = ParseNextToken( m_pBuffer );
@@ -140,7 +143,7 @@ bool CSceneTokenProcessor::GetToken( bool crossline )
 // Purpose: 
 // Output : Returns true on success, false on failure.
 //-----------------------------------------------------------------------------
-bool CSceneTokenProcessor::TokenAvailable( void )
+bool CChoreoSceneTokenProcessor::TokenAvailable( void )
 {
 	const char *search_p = m_pBuffer;
 
@@ -166,7 +169,7 @@ bool CSceneTokenProcessor::TokenAvailable( void )
 // Input  : *fmt - 
 //			... - 
 //-----------------------------------------------------------------------------
-void CSceneTokenProcessor::Error( const char *fmt, ... )
+void CChoreoSceneTokenProcessor::Error( const char *fmt, ... )
 {
 	char string[ 2048 ];
 	va_list argptr;
@@ -182,20 +185,20 @@ void CSceneTokenProcessor::Error( const char *fmt, ... )
 // Purpose: 
 // Input  : *buffer - 
 //-----------------------------------------------------------------------------
-void CSceneTokenProcessor::SetBuffer( char *buffer )
+void CChoreoSceneTokenProcessor::SetBuffer( char *buffer )
 {
 	m_pBuffer = buffer;
 }
 
-CSceneTokenProcessor g_TokenProcessor;
+static CChoreoSceneTokenProcessor s_ChoreoTokenProcessor;
 
 ISceneTokenProcessor *GetTokenProcessor()
 {
-	return &g_TokenProcessor;
+	return &s_ChoreoTokenProcessor;
 }
 
 void SetTokenProcessorBuffer( const char *buf )
 {
-	g_TokenProcessor.SetBuffer( (char *)buf );
+	s_ChoreoTokenProcessor.SetBuffer( (char *)buf );
 }
 

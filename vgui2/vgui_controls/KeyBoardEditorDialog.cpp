@@ -48,14 +48,14 @@ CKeyBoardEditorPage::SaveMapping_t::SaveMapping_t( const SaveMapping_t& src )
 // Purpose: Special list subclass to handle drawing of trap mode prompt on top of
 //			lists client area
 //-----------------------------------------------------------------------------
-class VControlsListPanel : public ListPanel
+class CKeyBoardEditorListPanel : public ListPanel
 {
-	DECLARE_CLASS_SIMPLE( VControlsListPanel, ListPanel );
+	DECLARE_CLASS_SIMPLE( CKeyBoardEditorListPanel, ListPanel );
 
 public:
 	// Construction
-					VControlsListPanel( vgui::Panel *parent, const char *listName );
-	virtual			~VControlsListPanel();
+					CKeyBoardEditorListPanel( vgui::Panel *parent, const char *listName );
+	virtual			~CKeyBoardEditorListPanel();
 
 	// Start/end capturing
 	virtual void	StartCaptureMode(vgui::HCursor hCursor = NULL);
@@ -81,19 +81,19 @@ private:
 	// Font to use for showing the prompt
 	vgui::HFont		m_hFont;
 	// panel used to edit
-	class CInlineEditPanel *m_pInlineEditPanel;
+	class CKeyBoardEditorInlineEditPanel *m_pInlineEditPanel;
 	int m_iMouseX, m_iMouseY;
 };
 
 //-----------------------------------------------------------------------------
 // Purpose: panel used for inline editing of key bindings
 //-----------------------------------------------------------------------------
-class CInlineEditPanel : public vgui::Panel
+class CKeyBoardEditorInlineEditPanel : public vgui::Panel
 {
-	DECLARE_CLASS_SIMPLE( CInlineEditPanel, vgui::Panel );
+	DECLARE_CLASS_SIMPLE( CKeyBoardEditorInlineEditPanel, vgui::Panel );
 
 public:
-	CInlineEditPanel() : vgui::Panel(NULL, "InlineEditPanel")
+	CKeyBoardEditorInlineEditPanel() : vgui::Panel(NULL, "InlineEditPanel")
 	{
 	}
 
@@ -138,18 +138,18 @@ public:
 //-----------------------------------------------------------------------------
 // Purpose: Construction
 //-----------------------------------------------------------------------------
-VControlsListPanel::VControlsListPanel( vgui::Panel *parent, const char *listName )	: BaseClass( parent, listName )
+CKeyBoardEditorListPanel::CKeyBoardEditorListPanel( vgui::Panel *parent, const char *listName )	: BaseClass( parent, listName )
 {
 	m_bCaptureMode	= false;
 	m_nClickRow		= 0;
-	m_pInlineEditPanel = new CInlineEditPanel();
+	m_pInlineEditPanel = new CKeyBoardEditorInlineEditPanel();
 	m_hFont = INVALID_FONT;
 }
 
 //-----------------------------------------------------------------------------
 // Purpose: Destructor
 //-----------------------------------------------------------------------------
-VControlsListPanel::~VControlsListPanel()
+CKeyBoardEditorListPanel::~CKeyBoardEditorListPanel()
 {
 	m_pInlineEditPanel->MarkForDeletion();
 }
@@ -157,7 +157,7 @@ VControlsListPanel::~VControlsListPanel()
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void VControlsListPanel::ApplySchemeSettings(IScheme *pScheme )
+void CKeyBoardEditorListPanel::ApplySchemeSettings(IScheme *pScheme )
 {
 	BaseClass::ApplySchemeSettings( pScheme );
 	m_hFont	= pScheme->GetFont("DefaultVerySmall", IsProportional() ); 
@@ -166,7 +166,7 @@ void VControlsListPanel::ApplySchemeSettings(IScheme *pScheme )
 //-----------------------------------------------------------------------------
 // Purpose: Start capture prompt display
 //-----------------------------------------------------------------------------
-void VControlsListPanel::StartCaptureMode( HCursor hCursor )
+void CKeyBoardEditorListPanel::StartCaptureMode( HCursor hCursor )
 {
 	m_bCaptureMode = true;
 	EnterEditMode(m_nClickRow, 1, m_pInlineEditPanel);
@@ -182,7 +182,7 @@ void VControlsListPanel::StartCaptureMode( HCursor hCursor )
 	}
 }
 
-void VControlsListPanel::OnClearBinding()
+void CKeyBoardEditorListPanel::OnClearBinding()
 {
 	if ( m_bCaptureMode )
 		return;
@@ -196,7 +196,7 @@ void VControlsListPanel::OnClearBinding()
 //-----------------------------------------------------------------------------
 // Purpose: Finish capture prompt display
 //-----------------------------------------------------------------------------
-void VControlsListPanel::EndCaptureMode( HCursor hCursor )
+void CKeyBoardEditorListPanel::EndCaptureMode( HCursor hCursor )
 {
 	m_bCaptureMode = false;
 	input()->SetMouseCapture(NULL);
@@ -217,7 +217,7 @@ void VControlsListPanel::EndCaptureMode( HCursor hCursor )
 //-----------------------------------------------------------------------------
 // Purpose: Set active row column
 //-----------------------------------------------------------------------------
-void VControlsListPanel::SetItemOfInterest(int itemID)
+void CKeyBoardEditorListPanel::SetItemOfInterest(int itemID)
 {
 	m_nClickRow	= itemID;
 }
@@ -225,7 +225,7 @@ void VControlsListPanel::SetItemOfInterest(int itemID)
 //-----------------------------------------------------------------------------
 // Purpose: Retrieve row, column of interest
 //-----------------------------------------------------------------------------
-int VControlsListPanel::GetItemOfInterest()
+int CKeyBoardEditorListPanel::GetItemOfInterest()
 {
 	return m_nClickRow;
 }
@@ -233,7 +233,7 @@ int VControlsListPanel::GetItemOfInterest()
 //-----------------------------------------------------------------------------
 // Purpose: returns true if we're currently waiting to capture a key
 //-----------------------------------------------------------------------------
-bool VControlsListPanel::IsCapturing( void )
+bool CKeyBoardEditorListPanel::IsCapturing( void )
 {
 	return m_bCaptureMode;
 }
@@ -241,7 +241,7 @@ bool VControlsListPanel::IsCapturing( void )
 //-----------------------------------------------------------------------------
 // Purpose: Forwards mouse pressed message up to keyboard page when in capture
 //-----------------------------------------------------------------------------
-void VControlsListPanel::OnMousePressed(vgui::MouseCode code)
+void CKeyBoardEditorListPanel::OnMousePressed(vgui::MouseCode code)
 {
 	if (IsCapturing())
 	{
@@ -261,7 +261,7 @@ void VControlsListPanel::OnMousePressed(vgui::MouseCode code)
 //-----------------------------------------------------------------------------
 // Purpose: input handler
 //-----------------------------------------------------------------------------
-void VControlsListPanel::OnMouseDoublePressed( vgui::MouseCode code )
+void CKeyBoardEditorListPanel::OnMouseDoublePressed( vgui::MouseCode code )
 {
 	int c = GetSelectedItemsCount();
 	if ( c > 0 )
@@ -282,7 +282,7 @@ CKeyBoardEditorPage::CKeyBoardEditorPage( Panel *parent, Panel *panelToEdit, Key
 {
 	Assert( m_pPanel );
 
-	m_pList = new VControlsListPanel( this, "KeyBindings" );
+	m_pList = new CKeyBoardEditorListPanel( this, "KeyBindings" );
 	m_pList->SetIgnoreDoubleClick( true );
 	m_pList->AddColumnHeader(0, "Action", "#KBEditorBindingName", 175, 0);
 	m_pList->AddColumnHeader(1, "Binding", "#KBEditorBinding", 175, 0);
