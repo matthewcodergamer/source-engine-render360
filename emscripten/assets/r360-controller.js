@@ -91,35 +91,37 @@
     #r360c { transition: opacity .45s ease; }
     /* Fades back a little when the screen is not being touched; any touch brings
        it straight back (and still presses the button under it). */
-    #r360c.r360c-idle { opacity: .75; }
+    #r360c.r360c-idle { opacity: .85; }
     /* A real controller is being used. */
     body.r360-playing #r360c.r360c-pad { display: none; }
-    /* The paint of Xenia's pad, matched to photos of it: hardly any fill, a thin
-       outline of 32% in the control's colour, a small white label. The dark
-       halo cannot be seen on a dark picture; it keeps the controls readable on
-       Portal's white walls. No backdrop-filter: blurring the running game under
-       every button costs GPU time on every frame. */
+    /* The colours of Xenia's pad, from photos of it: dark glass in the control's
+       colour, an outline in the same colour, a small white label. Xenia's games
+       are dark there; Portal's walls are nearly white, so the glass and the outline
+       are strong enough to stand out on those too (a white label on it keeps a
+       contrast of 3:1 on a white wall). No backdrop-filter: blurring the running
+       game under every button costs GPU time on every frame. */
     #r360c button, #r360c-stick { pointer-events: auto; position: absolute; appearance: none; margin: 0; padding: 0;
-      box-sizing: border-box; border: 1.5px solid rgba(var(--c), var(--line, .32)); border-radius: var(--r, 16px);
-      background: rgba(var(--c), var(--fill, .04)); box-shadow: 0 0 4px rgba(0,0,0,.38);
+      box-sizing: border-box; border: 2px solid rgba(var(--c), var(--line, .9)); border-radius: var(--r, 16px);
+      background: rgba(var(--bg), var(--fill, .52)); box-shadow: 0 0 4px rgba(0,0,0,.38);
       color: #fff; font: inherit; font-weight: 700; text-shadow: 0 0 3px rgba(0,0,0,.75);
-      touch-action: none; opacity: .92;
+      touch-action: none; opacity: .96;
       display: flex; align-items: center; justify-content: center; line-height: 1;
       transition: transform .08s ease-out, opacity .08s ease-out, border-color .08s ease-out; }
     #r360c button.r360c-face, #r360c-stick { border-radius: 999px; }
     #r360c button.r360c-down, #r360c button.r360c-on-hold, #r360c-stick.r360c-active {
-      border: 2px solid rgba(255,255,255,.78); opacity: 1; }
+      border-color: #fff; opacity: 1; --fill: .62;
+      box-shadow: 0 0 0 1px rgba(255,255,255,.55), 0 0 6px rgba(0,0,0,.45); }
     #r360c button.r360c-down { transform: scale(1.03); }
     /* Menus: only what drives them, clear of the menu text on the left. */
     #r360c[data-mode="menu"] button:not([data-id="pause"]):not([data-id="a"]):not([data-id="b"]) { display: none; }
-    .r360c-white { --c: 255,255,255; }
-    .r360c-amber { --c: 245,186,79; }
-    .r360c-sky   { --c: 95,155,250; }
-    .r360c-mint  { --c: 97,232,184; }
-    .r360c-coral { --c: 250,112,104; }
-    .r360c-rose  { --c: 250,112,128; }
-    #r360c button[data-id="pause"] { --line: .95; --fill: .15; }
-    #r360c-stick { --c: 255,255,255; --line: .48; display: block; }
+    .r360c-white { --c: 205,210,220; --bg: 27,28,32; }
+    .r360c-amber { --c: 245,186,79;  --bg: 52,40,16; }
+    .r360c-sky   { --c: 95,155,250;  --bg: 14,26,54; }
+    .r360c-mint  { --c: 80,225,170;  --bg: 8,40,30; }
+    .r360c-coral { --c: 250,104,96;  --bg: 52,16,16; }
+    .r360c-rose  { --c: 250,104,124; --bg: 52,14,22; }
+    #r360c button[data-id="pause"] { --c: 250,176,84; --bg: 66,42,14; --line: 1; --fill: .56; }
+    #r360c-stick { --c: 235,238,244; --bg: 27,28,32; --fill: .5; --line: .85; display: block; }
     #r360c-stick .r360c-arrow { position: absolute; box-sizing: border-box; border: solid #fff;
       filter: drop-shadow(0 0 1.5px rgba(0,0,0,.5)); }
     #r360c-stick .r360c-label { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
@@ -130,7 +132,7 @@
     #r360c-stick.r360c-active .r360c-label { opacity: 0; }
     /* The ••• button (shell.html), in the free space of the top row. */
     body.r360-touch #r360-menu-button { transform: none; box-sizing: border-box; border-radius: 999px;
-      border: 1.5px solid rgba(255,255,255,.32); background: rgba(255,255,255,.08); opacity: .7;
+      border: 2px solid rgba(205,210,220,.75); background: rgba(27,28,32,.46); opacity: .9;
       box-shadow: 0 0 4px rgba(0,0,0,.38); }
     /* "Move buttons": the controls are dragged instead of pressed. */
     #r360c-edit { display: none; position: absolute; inset: 0; pointer-events: auto; touch-action: none;
