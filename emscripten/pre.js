@@ -369,6 +369,8 @@ if(render360IsWindow) {
 		// shell.html. Its own textured buttons stay hidden: Portal does not
 		// ship materials/vgui/touch, so they would draw as missing textures.
 		Module['arguments'].push('+touch_enable', '1', '+touch_draw', '0')
+		// Real controllers are read on the page as well (r360-controller.js).
+		Module['arguments'].push('-nojoy')
 		// Quarter-size textures. On a 6 inch screen the difference is hard to
 		// see, and textures are the largest thing a map load adds to both the
 		// Wasm heap and GPU memory, which is where iOS kills the page.

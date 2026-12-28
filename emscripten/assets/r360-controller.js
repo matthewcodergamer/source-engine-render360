@@ -5,6 +5,7 @@
 // so nothing in the engine has to change. Touches that miss every button fall
 // through to the canvas, where Source's touch layer turns them into camera
 // look (pre.js writes a touch.cfg with one full-screen look zone).
+// A real controller drives the same buttons and hides the ones on screen.
 ;(() => {
   'use strict';
 
@@ -61,27 +62,26 @@
     lb: 'LEFT', rb: 'RIGHT', lt: null, rt: null };
   let mode = 'menu';
 
-  // Portal's default bindings. Positions are measured from the reference pad
-  // (iPhone 11 landscape, 896x350 CSS px below Safari's bar), colours and round
-  // face buttons and stick are Xenia's (touch_layout_library_ios.mm):
-  // x/y are the top-left corner as fractions of the page, w/h in CSS px.
-  // LB repeats the blue portal for the right hand, so it can be fired while
-  // walking; a sticky key stays down until the next tap.
+  // Portal's default bindings. Look and geometry are those of Xenia's pad on
+  // iPhone ("FPS Compact" in XeniOS, touch_layout_ios_defaults.cc), checked
+  // against photos of it: x, y, w, h are fractions of the page, for a page of
+  // 852x393 points. LB repeats the blue portal for the right hand, so it can be
+  // fired while walking; a sticky key stays down until the next tap.
   const BUTTONS = [
-    { id: 'pause', label: 'Pause', sub: 'Menu', key: 'ESC', tint: 'amber', menuToggle: true, x: .1094, y: .111, w: 92, h: 40 },
-    { id: 'back', label: 'Back', sub: 'Quick save', key: 'F6', tint: 'slate', x: .4068, y: .111, w: 61, h: 40 },
-    { id: 'start', label: 'Start', sub: 'Quick load', key: 'F9', tint: 'slate', x: .4955, y: .111, w: 65, h: 40 },
-    { id: 'lb', label: 'LB', sub: 'Blue portal', mouse: 0, tint: 'sky', x: .6362, y: .120, w: 64, h: 40 },
-    { id: 'rb', label: 'RB', sub: 'Use', key: 'E', tint: 'sky', x: .7243, y: .120, w: 65, h: 40 },
-    { id: 'lt', label: 'LT', sub: 'Blue portal', mouse: 0, tint: 'mint', x: .1546, y: .419, w: 92, h: 39 },
-    { id: 'rt', label: 'RT', sub: 'Orange portal', mouse: 2, tint: 'coral', x: .8058, y: .419, w: 92, h: 39 },
-    { id: 'y', label: 'Y', sub: 'Stay crouched', key: 'CTRL', sticky: true, tint: 'amber', face: true, x: .7210, y: .473, w: 48, h: 48 },
-    { id: 'x', label: 'X', sub: 'Use', key: 'E', tint: 'sky', face: true, x: .6680, y: .570, w: 48, h: 48 },
-    { id: 'b', label: 'B', sub: 'Crouch', key: 'CTRL', tint: 'rose', face: true, x: .7734, y: .570, w: 48, h: 48 },
-    { id: 'a', label: 'A', sub: 'Jump', key: 'SPACE', tint: 'mint', face: true, x: .7199, y: .670, w: 48, h: 48 },
+    { id: 'pause', label: 'Pause', sub: 'Menu', key: 'ESC', tint: 'amber', menuToggle: true, x: .040, y: .045, w: .120, h: .112 },
+    { id: 'back', label: 'Back', sub: 'Quick save', key: 'F6', tint: 'white', x: .390, y: .045, w: .080, h: .112 },
+    { id: 'start', label: 'Start', sub: 'Quick load', key: 'F9', tint: 'white', x: .495, y: .045, w: .085, h: .112 },
+    { id: 'lb', label: 'LB', sub: 'Blue portal', mouse: 0, tint: 'sky', x: .660, y: .050, w: .085, h: .112 },
+    { id: 'rb', label: 'RB', sub: 'Use', key: 'E', tint: 'sky', x: .765, y: .050, w: .085, h: .112 },
+    { id: 'lt', label: 'LT', sub: 'Blue portal', mouse: 0, tint: 'mint', x: .095, y: .405, w: .120, h: .110 },
+    { id: 'rt', label: 'RT', sub: 'Orange portal', mouse: 2, tint: 'coral', x: .860, y: .405, w: .120, h: .110 },
+    { id: 'y', label: 'Y', sub: 'Stay crouched', key: 'CTRL', sticky: true, tint: 'amber', face: true, x: .760, y: .470, w: .065, h: .115 },
+    { id: 'x', label: 'X', sub: 'Use', key: 'E', tint: 'sky', face: true, x: .700, y: .585, w: .065, h: .115 },
+    { id: 'b', label: 'B', sub: 'Crouch', key: 'CTRL', tint: 'rose', face: true, x: .820, y: .585, w: .065, h: .115 },
+    { id: 'a', label: 'A', sub: 'Jump', key: 'SPACE', tint: 'mint', face: true, x: .760, y: .700, w: .065, h: .115 },
   ];
-  const STICK = { x: .1211, y: .551, w: 140, h: 140 };
-  const REF_W = 896, REF_H = 350;
+  const STICK = { x: .058, y: .568, w: .192, h: .315 };
+  const REF_W = 852, REF_H = 393;
 
   const css = `
     #r360c { position: fixed; inset: 0; z-index: 25; pointer-events: none; display: none;
@@ -89,56 +89,49 @@
       -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
     body.r360-playing #r360c.r360c-on { display: block; }
     #r360c { transition: opacity .45s ease; }
-    /* Fades back when the screen is not being touched; any touch brings it
-       straight back (and still presses the button under it). */
-    #r360c.r360c-idle { opacity: .45; }
-    /* The look of Xenia's own pad on iPhone (XeniOS, touch_control_shell_view_ios.mm):
-       nearly clear glass, an outline in the control's colour, a white label, and the
-       colour filling the glass only under a finger. No backdrop-filter: blurring the
-       running game under every button costs GPU time on every frame. */
+    /* Fades back a little when the screen is not being touched; any touch brings
+       it straight back (and still presses the button under it). */
+    #r360c.r360c-idle { opacity: .75; }
+    /* A real controller is being used. */
+    body.r360-playing #r360c.r360c-pad { display: none; }
+    /* The paint of Xenia's pad, matched to photos of it: hardly any fill, a thin
+       outline of 32% in the control's colour, a small white label. The dark
+       halo cannot be seen on a dark picture; it keeps the controls readable on
+       Portal's white walls. No backdrop-filter: blurring the running game under
+       every button costs GPU time on every frame. */
     #r360c button, #r360c-stick { pointer-events: auto; position: absolute; appearance: none; margin: 0; padding: 0;
-      box-sizing: border-box; isolation: isolate; border: 0; border-radius: 999px;
-      color: rgba(255,255,255,.96); font: inherit; font-weight: 700; text-shadow: 0 1px 1px rgba(0,0,0,.45);
+      box-sizing: border-box; border: 1.5px solid rgba(var(--c), var(--line, .32)); border-radius: var(--r, 16px);
+      background: rgba(var(--c), var(--fill, .04)); box-shadow: 0 0 4px rgba(0,0,0,.38);
+      color: #fff; font: inherit; font-weight: 700; text-shadow: 0 0 3px rgba(0,0,0,.75);
       touch-action: none; opacity: .92;
-      background: linear-gradient(rgba(255,255,255,.14), rgba(255,255,255,.05)) rgba(0,0,0,.18);
       display: flex; align-items: center; justify-content: center; line-height: 1;
-      transition: transform .09s ease-out, opacity .09s ease-out, box-shadow .09s ease-out; }
-    #r360c button::before, #r360c-stick::before, #r360c button::after, #r360c-stick::after {
-      content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: -1; }
-    /* The outline, stronger at the top. */
-    #r360c button::before, #r360c-stick::before { padding: var(--line, 2px);
-      background: linear-gradient(rgba(var(--c), var(--top, .95)), rgba(var(--c), var(--low, .6)));
-      -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-      -webkit-mask-composite: xor;
-      mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
-    /* The colour under a finger. */
-    #r360c button::after, #r360c-stick::after { opacity: 0; transition: opacity .09s ease-out; z-index: -2;
-      background: linear-gradient(135deg, rgb(var(--lit)), rgb(var(--c))); }
-    #r360c button.r360c-down, #r360c button.r360c-on-hold { opacity: 1; box-shadow: 0 0 .3em rgba(var(--c), .8), 0 0 1em rgba(var(--c), .5); }
-    #r360c button.r360c-down { transform: scale(.93); }
-    #r360c button.r360c-down::after, #r360c button.r360c-on-hold::after { opacity: .78; }
+      transition: transform .08s ease-out, opacity .08s ease-out, border-color .08s ease-out; }
+    #r360c button.r360c-face, #r360c-stick { border-radius: 999px; }
+    #r360c button.r360c-down, #r360c button.r360c-on-hold, #r360c-stick.r360c-active {
+      border: 2px solid rgba(255,255,255,.78); opacity: 1; }
+    #r360c button.r360c-down { transform: scale(1.03); }
     /* Menus: only what drives them, clear of the menu text on the left. */
     #r360c[data-mode="menu"] button:not([data-id="pause"]):not([data-id="a"]):not([data-id="b"]) { display: none; }
-    .r360c-amber { --c: 245,186,79;  --lit: 248,207,132; }
-    .r360c-slate { --c: 153,171,196; --lit: 184,196,214; }
-    .r360c-sky   { --c: 87,184,250;  --lit: 137,205,252; }
-    .r360c-mint  { --c: 97,232,184;  --lit: 144,239,205; }
-    .r360c-coral { --c: 250,143,102; --lit: 252,177,148; }
-    .r360c-rose  { --c: 250,122,153; --lit: 252,162,184; }
-    #r360c-stick { --c: 255,255,255; --lit: 110,231,183; --top: .7; --low: .32; --line: 2.5px; display: block; opacity: .78;
-      background: linear-gradient(rgba(255,255,255,.07), rgba(255,255,255,.02)) rgba(0,0,0,.08); }
-    #r360c-stick::after { background: rgb(52,211,153); }
-    #r360c-stick.r360c-active { opacity: .88; }
-    #r360c-stick.r360c-active::after { opacity: .07; }
-    #r360c-stick .r360c-arrow { position: absolute; width: 9px; height: 9px; border: solid rgba(255,255,255,.85);
-      border-width: 0 2.4px 2.4px 0; }
+    .r360c-white { --c: 255,255,255; }
+    .r360c-amber { --c: 245,186,79; }
+    .r360c-sky   { --c: 95,155,250; }
+    .r360c-mint  { --c: 97,232,184; }
+    .r360c-coral { --c: 250,112,104; }
+    .r360c-rose  { --c: 250,112,128; }
+    #r360c button[data-id="pause"] { --line: .95; --fill: .15; }
+    #r360c-stick { --c: 255,255,255; --line: .48; display: block; }
+    #r360c-stick .r360c-arrow { position: absolute; box-sizing: border-box; border: solid #fff;
+      filter: drop-shadow(0 0 1.5px rgba(0,0,0,.5)); }
     #r360c-stick .r360c-label { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
       transition: opacity .1s; }
-    #r360c-knob { position: absolute; box-sizing: border-box; border-radius: 50%; background: rgba(52,211,153,.3);
-      border: 1.5px solid rgba(255,255,255,.55); box-shadow: 0 0 6px rgba(0,0,0,.28);
-      opacity: 0; transition: opacity .1s; pointer-events: none; }
+    #r360c-knob { position: absolute; box-sizing: border-box; border-radius: 50%; background: rgba(255,255,255,.16);
+      border: 1.5px solid rgba(255,255,255,.45); opacity: 0; transition: opacity .1s; pointer-events: none; }
     #r360c-stick.r360c-active #r360c-knob { opacity: 1; }
     #r360c-stick.r360c-active .r360c-label { opacity: 0; }
+    /* The ••• button (shell.html), in the free space of the top row. */
+    body.r360-touch #r360-menu-button { transform: none; box-sizing: border-box; border-radius: 999px;
+      border: 1.5px solid rgba(255,255,255,.32); background: rgba(255,255,255,.08); opacity: .7;
+      box-shadow: 0 0 4px rgba(0,0,0,.38); }
     /* "Move buttons": the controls are dragged instead of pressed. */
     #r360c-edit { display: none; position: absolute; inset: 0; pointer-events: auto; touch-action: none;
       background: rgba(0,0,0,.45); }
@@ -149,8 +142,7 @@
       font-size: 14px; }
     #r360c-bar p { margin: 0 0 12px; }
     #r360c #r360c-bar button { position: static; display: inline-block; margin: 0 5px; padding: 11px 18px; font-size: 15px;
-      background: rgba(255,255,255,.18); color: #f5f5f7; opacity: 1; }
-    #r360c #r360c-bar button::before, #r360c #r360c-bar button::after { content: none; }
+      background: rgba(255,255,255,.18); border: 0; box-shadow: none; border-radius: 999px; color: #f5f5f7; opacity: 1; }
     #r360c #r360c-bar button:last-child { background: #f5f5f7; color: #000; text-shadow: none; }
   `;
 
@@ -289,6 +281,46 @@
   doneButton.addEventListener('click', () => setEditing(false));
   window.render360ArrangeController = () => setEditing(true);
 
+  function pressControl(spec, button) {
+    button.classList.add('r360c-down');
+    if (spec.menuToggle) {
+      // Escape opens the pause menu in a level and backs out of menus.
+      keyEvent('keydown', spec.key);
+      keyEvent('keyup', spec.key);
+      releaseAll();
+      if (inMap) guessMode(mode === 'game' ? 'menu' : 'game');
+      return;
+    }
+    if (mode === 'menu') {
+      const name = MENU_KEYS[spec.id];
+      if (name) {
+        keyEvent('keydown', name);
+        keyEvent('keyup', name);
+        // Backing out of the pause menu returns to the game.
+        if (name === 'ESC' && inMap) guessMode('game');
+      }
+      return;
+    }
+    if (spec.sticky) {
+      toggleSticky(spec.key, button);
+      return;
+    }
+    if (spec.key) {
+      press(spec.key);
+    } else if (spec.mouse !== undefined) {
+      mouseEvent('mousedown', spec.mouse);
+    }
+    button.dataset.held = '1';
+  }
+
+  function releaseControl(spec, button) {
+    button.classList.remove('r360c-down');
+    if (button.dataset.held !== '1') return;
+    delete button.dataset.held;
+    if (spec.key) release(spec.key);
+    else if (spec.mouse !== undefined) mouseEvent('mouseup', spec.mouse);
+  }
+
   const elements = {};
   for (const spec of BUTTONS) {
     const button = document.createElement('button');
@@ -308,45 +340,13 @@
       if (pointer !== null) return;
       pointer = event.pointerId;
       try { button.setPointerCapture(pointer); } catch (_) {}
-      button.classList.add('r360c-down');
-      if (spec.menuToggle) {
-        // Escape opens the pause menu in a level and backs out of menus.
-        keyEvent('keydown', spec.key);
-        keyEvent('keyup', spec.key);
-        releaseAll();
-        if (inMap) guessMode(mode === 'game' ? 'menu' : 'game');
-        return;
-      }
-      if (mode === 'menu') {
-        const name = MENU_KEYS[spec.id];
-        if (name) {
-          keyEvent('keydown', name);
-          keyEvent('keyup', name);
-          // Backing out of the pause menu returns to the game.
-          if (name === 'ESC' && inMap) guessMode('game');
-        }
-        return;
-      }
-      if (spec.sticky) {
-        toggleSticky(spec.key, button);
-        return;
-      }
-      if (spec.key) {
-        press(spec.key);
-      } else if (spec.mouse !== undefined) {
-        mouseEvent('mousedown', spec.mouse);
-      }
-      button.dataset.held = '1';
+      pressControl(spec, button);
     };
     const up = (event) => {
       if (pointer === null || event.pointerId !== pointer) return;
       event.preventDefault();
       pointer = null;
-      button.classList.remove('r360c-down');
-      if (button.dataset.held !== '1') return;
-      delete button.dataset.held;
-      if (spec.key) release(spec.key);
-      else if (spec.mouse !== undefined) mouseEvent('mouseup', spec.mouse);
+      releaseControl(spec, button);
     };
     button.addEventListener('pointerdown', down);
     button.addEventListener('pointerup', up);
@@ -415,6 +415,10 @@
     const length = Math.hypot(nx, ny);
     if (length > 1) { nx /= length; ny /= length; }
     knob.style.transform = `translate(${nx * maxX}px, ${ny * maxY}px)`;
+    setStickKeys(directions(nx, ny));
+  }
+
+  function directions(nx, ny) {
     const next = new Set();
     const ax = Math.abs(nx), ay = Math.abs(ny);
     if (Math.hypot(nx, ny) > 0.3) {
@@ -422,7 +426,7 @@
       if (ay > ax * diagonal) next.add(ny < 0 ? 'W' : 'S');
       if (ax > ay * diagonal) next.add(nx < 0 ? 'A' : 'D');
     }
-    setStickKeys(next);
+    return next;
   }
 
   stick.addEventListener('pointerdown', (event) => {
@@ -476,12 +480,8 @@
     return own;
   }
 
-  // Thumb-zone layout, mirrored left/right:
-  //   top row     Pause (left) · Back Start (centre) · LB RB (right)
-  //   left thumb  Move pad in the bottom corner, LT just above it
-  //   right thumb Y/X/B/A diamond level with the pad, RT just above it
-  // Sizes and shapes come from the reference pad; positions are anchored to
-  // the edges and safe area so spacing stays natural on any screen.
+  // Xenia's layout. Every size and every distance inside a thumb's group keeps
+  // its proportions; the groups sit at Xenia's places on the page.
   function pageSize() {
     const vv = window.visualViewport;
     return { W: vv ? vv.width : window.innerWidth, H: vv ? vv.height : window.innerHeight };
@@ -489,80 +489,63 @@
 
   function layout() {
     const { W, H } = pageSize();
-    const k = Math.max(0.75, Math.min(1.35, Math.min(W / REF_W, H / REF_H)));
+    const k = Math.max(0.7, Math.min(1.5, Math.min(W / REF_W, H / REF_H)));
+    const ux = REF_W * k, uy = REF_H * k;              // one page of points, scaled
     const inset = safeInsets();
-    const side = Math.max(inset.l, inset.r);          // the notch can be on either side
-    const M = side + 40 * k;                           // side margin
-    const top = inset.t + Math.max(38, 38 * k);        // below the ••• menu pill (8–30 px)
-    const bottom = H - inset.b - 24 * k;
-    root.style.fontSize = `${9 * k}px`;
+    // The notch is about three quarters as deep as the inset around it.
+    const right = W - Math.max(6, inset.r * .75);
+    root.style.fontSize = `${Math.max(9.5, 10.4 * k)}px`;
+    root.style.setProperty('--r', `${16 * k}px`);
 
-    const spec = Object.fromEntries(BUTTONS.map((b) => [b.id, b]));
     const menu = mode === 'menu' && !editing;
-    const put = (el, w, h, left, topY) => {
+    const put = (el, w, h, cx, cy) => {
       const place = !menu && places[el.dataset.id || 'stick'];
-      if (place) {
-        left = Math.max(0, Math.min(W - w, place[0] * W - w / 2));
-        topY = Math.max(0, Math.min(H - h, place[1] * H - h / 2));
-      }
+      if (place) { cx = place[0] * W; cy = place[1] * H; }
+      const edge = place ? W : right;
       el.style.width = `${w}px`;
       el.style.height = `${h}px`;
-      const label = el === stick ? .105 : el.textContent.length > 2 ? .4 : .42;
-      el.style.fontSize = `${Math.max(12, h * label)}px`;
-      el.style.left = `${Math.round(left)}px`;
-      el.style.top = `${Math.round(topY)}px`;
+      el.style.left = `${Math.round(Math.max(0, Math.min(edge - w, cx - w / 2)))}px`;
+      el.style.top = `${Math.round(Math.max(0, Math.min(H - h, cy - h / 2)))}px`;
     };
-    const dims = (id) => [spec[id].w * k, spec[id].h * k];
-
-    // Top row.
-    let [w, h] = dims('pause'); put(elements.pause, w, h, M, top);
-    // Back and Start flank the 44 px ••• pill with a fixed gap.
-    const flank = 22 + 12 * k;
-    [w, h] = dims('back'); put(elements.back, w, h, W / 2 - flank - w, top);
-    [w, h] = dims('start'); put(elements.start, w, h, W / 2 + flank, top);
-    const [rbw, rbh] = dims('rb'); put(elements.rb, rbw, rbh, W - M - rbw, top);
-    [w, h] = dims('lb'); put(elements.lb, w, h, W - M - rbw - 14 * k - w, top);
-
-    // Left thumb: Move pad, LT above it.
-    const sw = STICK.w * k, sh = STICK.h * k;
-    const padLeft = M, padTop = bottom - sh;
-    put(stick, sw, sh, padLeft, padTop);
-    [w, h] = dims('lt'); put(elements.lt, w, h, padLeft + sw / 2 - w / 2, padTop - 14 * k - h);
-
-    // Right thumb: face diamond level with the pad, RT above it.
-    const [fw, fh] = dims('a');
-    const dx = 46.5 * k, dy = 46.5 * k;
-    const cx = W - M - fw / 2 - dx;
-    const cy = padTop + sh / 2;
-    put(elements.y, fw, fh, cx - fw / 2, cy - dy - fh / 2);
-    put(elements.a, fw, fh, cx - fw / 2, cy + dy - fh / 2);
-    put(elements.x, fw, fh, cx - dx - fw / 2, cy - fh / 2);
-    put(elements.b, fw, fh, cx + dx - fw / 2, cy - fh / 2);
-    [w, h] = dims('rt'); put(elements.rt, w, h, cx - w / 2, cy - dy - fh / 2 - 12 * k - h);
-
-    if (menu) {
-      // Select pad in the right corner with B and A above it, so the menu
-      // text (bottom left) and dialogs (centre) stay readable and tappable.
-      const left = W - M - sw;
-      put(stick, sw, sh, left, padTop);
-      put(elements.b, fw, fh, left + sw / 2 - 8 * k - fw, padTop - 14 * k - fh);
-      put(elements.a, fw, fh, left + sw / 2 + 8 * k, padTop - 14 * k - fh);
+    const mid = (s) => [s.x + s.w / 2, s.y + s.h / 2];
+    const [sx, sy] = mid(STICK);
+    const spec = Object.fromEntries(BUTTONS.map((b) => [b.id, b]));
+    const [fx, fy] = [mid(spec.y)[0], mid(spec.x)[1]];   // centre of Y X B A
+    const sw = STICK.w * ux, sh = STICK.h * uy;
+    const padX = menu ? W - .040 * W - sw / 2 : sx * W;
+    put(stick, sw, sh, padX, sy * H);
+    for (const b of BUTTONS) {
+      let [cx, cy] = mid(b);
+      if (b.id === 'lt') { cx = sx * W + (cx - sx) * ux; cy = sy * H + (cy - sy) * uy; }
+      else if (b.face || b.id === 'rt') { cx = fx * W + (cx - fx) * ux; cy = fy * H + (cy - fy) * uy; }
+      else { cx *= W; cy = Math.max(cy * H, b.h * uy / 2 + 6); }
+      if (menu && (b.id === 'a' || b.id === 'b')) {
+        // B and A above the select pad, so the menu text (bottom left) and
+        // dialogs (centre) stay readable and tappable.
+        cx = padX + (b.id === 'a' ? 1 : -1) * (b.w * ux / 2 + 8 * k);
+        cy = sy * H - sh / 2 - 14 * k - b.h * uy / 2;
+      }
+      put(elements[b.id], b.w * ux, b.h * uy, cx, cy);
+    }
+    const dots = document.getElementById('r360-menu-button');
+    if (dots) {
+      const dw = 52 * k, dh = 30 * k;
+      Object.assign(dots.style, { width: `${dw}px`, height: `${dh}px`, left: `${Math.round(.275 * W - dw / 2)}px`,
+        top: `${Math.round(Math.max(.101 * H, spec.pause.h * uy / 2 + 6) - dh / 2)}px` });
     }
 
-    // Move pad internals.
-    const a = 11 * k;
-    const arrows = {
-      up: [sw / 2 - a / 2, 17 * k, -135], down: [sw / 2 - a / 2, sh - 17 * k - a, 45],
-      left: [17 * k, sh / 2 - a / 2, 135], right: [sw - 17 * k - a, sh / 2 - a / 2, -45],
-    };
-    for (const [dir, [x, y, rot]] of Object.entries(arrows)) {
+    // Move pad internals: bold chevrons, half as deep as they are wide.
+    const a = 11.5 * k, reach = [sw / 2 - 33 * k, sh / 2 - 15.5 * k];
+    const arrows = { up: [0, -1, -135], down: [0, 1, 45], left: [-1, 0, 135], right: [1, 0, -45] };
+    for (const [dir, [ax, ay, rot]] of Object.entries(arrows)) {
       const el = stick.querySelector(`.r360c-${dir}`);
       el.style.width = el.style.height = `${a}px`;
-      el.style.left = `${x}px`;
-      el.style.top = `${y}px`;
+      el.style.borderWidth = `0 ${3.1 * k}px ${3.1 * k}px 0`;
+      el.style.left = `${sw / 2 - 2 + ax * reach[0] - a / 2}px`;
+      el.style.top = `${sh / 2 - 2 + ay * reach[1] - a / 2}px`;
       el.style.transform = `rotate(${rot}deg)`;
     }
-    const kn = .34 * sw;
+    const kn = 42 * k;
     knob.style.width = knob.style.height = `${kn}px`;
     knob.style.left = `${(sw - kn) / 2}px`;
     knob.style.top = `${(sh - kn) / 2}px`;
@@ -650,6 +633,108 @@
     if (!event.cancelable || !target) return;
     if (target.id === 'canvas' || (root.contains(target) && !editor.contains(target))) event.preventDefault();
   }, { capture: true, passive: false });
+
+  // ------------------------------------------------------------------ real controller
+  // Bluetooth or USB pads. Same buttons as on screen, except that Start pauses
+  // (an accidental quick load would throw progress away). The right stick looks
+  // around by moving a made-up finger over the picture, so "Look speed" counts
+  // for it too. Read here and not in the engine: SDL would make the engine wait
+  // for this thread on every frame (pre.js passes -nojoy).
+  const PAD_BUTTONS = ['a', 'b', 'x', 'y', 'lb', 'rb', 'lt', 'rt', 'back', 'pause'];
+  const PAD_DIRECTIONS = [[12, 'W'], [13, 'S'], [14, 'A'], [15, 'D']];
+  const LOOK_PX = 500;    // finger pixels per second with the stick right over
+  const padDown = new Set();
+  let padFrame = 0, padTime = 0, padMoving = false, finger = null;
+
+  function findPad() {
+    try {
+      return Array.from(navigator.getGamepads()).find((p) => p && p.connected && p.axes.length >= 2) || null;
+    } catch (_) { return null; }
+  }
+
+  function moveFinger(type) {
+    const canvas = document.getElementById('canvas');
+    if (!canvas || !finger) return;
+    const { x, y } = finger;
+    const touch = { identifier: 1077, target: canvas, clientX: x, clientY: y, pageX: x, pageY: y, screenX: x, screenY: y };
+    const event = new Event(type, { bubbles: true, cancelable: true });
+    const down = type === 'touchend' ? [] : [touch];
+    for (const [name, value] of [['touches', down], ['targetTouches', down], ['changedTouches', [touch]]]) {
+      Object.defineProperty(event, name, { value, configurable: true });
+    }
+    canvas.dispatchEvent(event);
+  }
+
+  function padLook(x, y, seconds) {
+    const length = Math.hypot(x, y);
+    const { W, H } = pageSize();
+    if (length < .15 || mode !== 'game' || editing) {
+      if (finger) { moveFinger('touchend'); finger = null; }
+      return;
+    }
+    if (finger && (Math.abs(finger.x - W / 2) > W * .45 || Math.abs(finger.y - H / 2) > H * .45)) {
+      moveFinger('touchend');
+      finger = null;
+    }
+    if (!finger) { finger = { x: W / 2, y: H / 2 }; moveFinger('touchstart'); }
+    // Gentle near the middle for aiming, full speed at the edge.
+    const amount = Math.min(1, (length - .15) / .8);
+    const speed = LOOK_PX * amount * (.35 + .65 * amount) * seconds / length;
+    finger.x += x * speed;
+    finger.y += y * speed;
+    moveFinger('touchmove');
+  }
+
+  function padUsed() {
+    if (stickPointer === null && !editing) root.classList.add('r360c-pad');
+  }
+
+  function dropPad() {
+    for (const id of padDown) releaseControl(BUTTONS.find((b) => b.id === id), elements[id]);
+    padDown.clear();
+    if (padMoving) { padMoving = false; setStickKeys(new Set()); }
+    if (finger) { moveFinger('touchend'); finger = null; }
+    root.classList.remove('r360c-pad');
+  }
+
+  function readPad(now) {
+    padFrame = 0;
+    const pad = findPad();
+    if (!pad || document.hidden) { dropPad(); return; }
+    const seconds = Math.min(.1, Math.max(0, (now - padTime) / 1000));
+    padTime = now;
+    PAD_BUTTONS.forEach((id, index) => {
+      const button = pad.buttons[index];
+      const down = !!button && (button.pressed || button.value > .4);
+      if (down === padDown.has(id) || editing) return;
+      const spec = BUTTONS.find((b) => b.id === id);
+      if (down) { padDown.add(id); padUsed(); pressControl(spec, elements[id]); }
+      else { padDown.delete(id); releaseControl(spec, elements[id]); }
+    });
+    const next = directions(pad.axes[0] || 0, pad.axes[1] || 0);
+    for (const [index, name] of PAD_DIRECTIONS) if (pad.buttons[index] && pad.buttons[index].pressed) next.add(name);
+    if ((next.size || padMoving) && !editing && stickPointer === null) {
+      if (next.size) padUsed();
+      padMoving = next.size > 0;
+      setStickKeys(next);
+    }
+    const lx = pad.axes[2] || 0, ly = pad.axes[3] || 0;
+    if (Math.hypot(lx, ly) >= .15) padUsed();
+    padLook(lx, ly * .9, seconds);
+    padFrame = requestAnimationFrame(readPad);
+  }
+
+  function watchPad() {
+    if (padFrame || document.hidden || !findPad()) return;
+    padTime = performance.now();
+    padFrame = requestAnimationFrame(readPad);
+  }
+  window.addEventListener('gamepadconnected', watchPad);
+  setInterval(watchPad, 2000);
+  // A touch brings the on-screen controls back.
+  document.addEventListener('touchstart', (event) => {
+    if (event.isTrusted) root.classList.remove('r360c-pad');
+  }, { capture: true, passive: true });
 
   function mount() {
     document.body.appendChild(root);
