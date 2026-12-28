@@ -2052,6 +2052,10 @@ ConVar snd_mute_losefocus("snd_mute_losefocus", "1", FCVAR_ARCHIVE);
 
 // build a list of channels that will actually do mixing in this update
 // remove all active channels that won't mix for some reason
+#ifdef __EMSCRIPTEN__
+extern bool S_IsAwaitingUpdate( channel_t *pChannel );
+#endif
+
 void MIX_BuildChannelList( CChannelList &list )
 {
 	VPROF("MIX_BuildChannelList");
@@ -2081,6 +2085,13 @@ void MIX_BuildChannelList( CChannelList &list )
 	{
 		channel_t *ch = list.GetChannel(i);
 		bool bRemove = false;
+#ifdef __EMSCRIPTEN__
+		if ( S_IsAwaitingUpdate( ch ) )
+		{
+			list.RemoveChannelFromList( i );
+			continue;
+		}
+#endif
 		// Certain async loaded sounds lazily load into memory in the background, use this to determine
 		//  if the sound is ready for mixing
 		CAudioSource *pSource = NULL;

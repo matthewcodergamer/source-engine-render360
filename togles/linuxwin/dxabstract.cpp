@@ -5715,6 +5715,10 @@ HRESULT IDirect3DDevice9::DrawIndexedPrimitive( D3DPRIMITIVETYPE Type,INT BaseVe
 	}
 
 	g_nTotalDrawsOrClears++;
+#ifdef __EMSCRIPTEN__
+	if ( !( g_nTotalDrawsOrClears & 31 ) )
+		Plat_RunIdleCallback();
+#endif
 
 #if GL_BATCH_PERF_ANALYSIS
 	m_nTotalPrims += primCount;

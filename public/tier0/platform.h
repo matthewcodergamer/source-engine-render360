@@ -1213,6 +1213,14 @@ PLATFORM_INTERFACE void				Plat_SetBenchmarkMode( bool bBenchmarkMode );
 PLATFORM_INTERFACE bool				Plat_IsInBenchmarkMode();
 
 
+#ifdef __EMSCRIPTEN__
+// Work the engine wants done now and then during a long frame (topping up the
+// sound buffer). The renderer calls Plat_RunIdleCallback between GL calls.
+typedef void (*PlatIdleCallback_t)( void );
+PLATFORM_INTERFACE void				Plat_SetIdleCallback( PlatIdleCallback_t pfnCallback );
+PLATFORM_INTERFACE void				Plat_RunIdleCallback();
+#endif
+
 PLATFORM_INTERFACE double			Plat_FloatTime();		// Returns time in seconds since the module was loaded.
 PLATFORM_INTERFACE uint32			Plat_MSTime();			// Time in milliseconds.
 PLATFORM_INTERFACE uint64			Plat_USTime();			// Time in microseconds.

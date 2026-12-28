@@ -3549,6 +3549,10 @@ void CGLMTex::WriteTexels( GLMTexLockDesc *desc, bool writeWholeSlice, bool noDa
 	//if ( m_nBindlessHashNumEntries )
 	//	return;
 	
+#ifdef __EMSCRIPTEN__
+	Plat_RunIdleCallback();
+#endif
+
 	GLMRegion	writeBox;
 
 	bool needsExpand = false;

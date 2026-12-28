@@ -992,6 +992,9 @@ bool CGLMShaderPair::SetProgramPair( CGLMProgram *vp, CGLMProgram *fp )
 
 		// now link
 		gGL->glLinkProgram( m_program );
+#ifdef __EMSCRIPTEN__
+		Plat_RunIdleCallback();
+#endif
 
 		GLint isLinked = 0;
 		gGL->glGetProgramiv(m_program, GL_LINK_STATUS, &isLinked);
