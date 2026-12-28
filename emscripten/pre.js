@@ -253,6 +253,13 @@ Module.printErr = (...args) => {
 	render360OriginalPrintErr(...args)
 }
 
+// The engine runs in a Worker, where alert() does not exist. SDL's message box
+// calls it, so the text of a fatal error was lost. Report it as a log line; the
+// page shows lines with this tag to the player.
+if(!render360IsWindow && typeof self !== 'undefined' && typeof self.alert !== 'function') {
+	self.alert = text => postMessage({ cmd: 'callHandler', handler: 'printErr', args: [`[Render360 engine error] ${text}`] })
+}
+
 let render360Heartbeat = 0
 if(render360IsWindow) {
 	render360Heartbeat = setInterval(() => {
@@ -311,6 +318,8 @@ Module['arguments'].push(
 	// logging. -threads 1 makes CMaterialSystem::AllowThreading refuse queued
 	// rendering and leaves the global job pool with no worker threads.
 	'-threads', '1',
+	// No thread for delaying outgoing network packets: single player has none.
+	'-NoQueuedPacketThread',
 	'+mat_queue_mode', '0',
 	// Never open the developer console on its own.
 	'-hideconsole',
@@ -319,9 +328,10 @@ Module['arguments'].push(
 	'+snd_mute_losefocus', '0',
 	// Full scale is harsh on a phone speaker; still adjustable in Options.
 	'+volume', '0.7',
-	// Paint further ahead than the desktop 0.1 s: phone frames are slower,
-	// and the ring holds 0.37 s.
-	'+snd_mixahead', '0.25',
+	// The desktop value. The ring is topped up between frames too (S_TopUp),
+	// and the audio device adds more only where it runs dry, so sounds follow
+	// the button press closely even when frames are slow.
+	'+snd_mixahead', '0.1',
 	// Clear the colour buffer at the start of every view, so nothing from an
 	// earlier frame can survive into the next one (the in-game trails).
 	'+gl_clear', '1'
@@ -359,6 +369,8 @@ if(render360IsWindow) {
 		// shell.html. Its own textured buttons stay hidden: Portal does not
 		// ship materials/vgui/touch, so they would draw as missing textures.
 		Module['arguments'].push('+touch_enable', '1', '+touch_draw', '0')
+		// Real controllers are read on the page as well (r360-controller.js).
+		Module['arguments'].push('-nojoy')
 		// Quarter-size textures. On a 6 inch screen the difference is hard to
 		// see, and textures are the largest thing a map load adds to both the
 		// Wasm heap and GPU memory, which is where iOS kills the page.
@@ -396,6 +408,17 @@ if(render360IsWindow) {
 		Module.render360GameSize = { width, height }
 		Module['arguments'].push('-w', String(width), '-h', String(height))
 		try { globalThis.render360Layout?.() } catch(_) {}
+		if(phone) {
+			// Camera turn per CSS pixel of swipe, the same on every screen. The
+			// engine's defaults are per screen width and height, which made up/down
+			// 60% faster than left/right. touch_sensitivity is 3 by default.
+			let look = 'normal'
+			try { look = localStorage.getItem('render360Look') || look } catch(_) {}
+			Module.render360Look = look
+			const degrees = { slow: 0.22, normal: 0.36, fast: 0.55 }[look] || 0.36
+			Module['arguments'].push('+touch_yaw', (degrees * longSide / 3).toFixed(1),
+				'+touch_pitch', (degrees * 0.8 * shortSide / 3).toFixed(1))
+		}
 	}
 }
 
@@ -865,238 +888,43 @@ if(render360IsWindow && !render360ProbableProcessReload) {
 	}
 })()
 
-// GL probe. In-game frames have shown trails and saturated colours that a
-// still frame (menu, pause) does not, and the cause can only be seen on the
-// phone. This records, per presented frame, what the engine actually asks
-// WebGL to do -- clears (and the scissor/mask state they run under), how many
-// draws blend and with which factors, draws without depth test or depth
-// writes, GL errors -- and writes a short summary line into the diagnostics
-// now and then. State is shadowed from the calls themselves, so it costs a
-// few property writes per call and no GPU queries (getError once per report).
+// Frame heartbeat: tells the page that frames are still being presented, and
+// logs slow frames and the frame rate now and then, so diagnostics show where a
+// freeze or a stall happened. It hooks only the one call that presents a frame.
+// Do not wrap other GL calls here: a frame makes thousands of them.
 if(!render360IsWindow && typeof WebGL2RenderingContext !== 'undefined') (() => {
 	const P = WebGL2RenderingContext.prototype
-	const S = { blend: false, depthTest: false, scissor: false, depthMask: true, colorMask: 'rgba', blend2: '1/0', drawFb: null, viewport: '' }
-	const BLEND = 0x0BE2, DEPTH_TEST = 0x0B71, SCISSOR_TEST = 0x0C11
-	const FB = 0x8D40, DRAW_FB = 0x8CA9
-	const FACTORS = { 0: '0', 1: '1', 0x300: 'sc', 0x301: '1-sc', 0x302: 'sa', 0x303: '1-sa', 0x304: 'da', 0x305: '1-da', 0x306: 'dc', 0x307: '1-dc', 0x308: 'sat' }
-	const factor = f => FACTORS[f] ?? Number(f).toString(16)
-	let frame = null
-	const resetFrame = () => { frame = { draws: 0, blendDraws: 0, noDepthTest: 0, noDepthWrite: 0, noColor: 0, funcs: {}, clears: [], fbSwitches: 0, uploads: 0, readbacks: 0, readbackBytes: 0, start: performance.now() } }
-	resetFrame()
-	let frames = 0, reports = 0
-	const REPORT_AT = new Set([5, 30, 120, 300, 600])
-	const wrap = (name, before) => {
-		const original = P[name]
-		if(typeof original !== 'function') return
-		P[name] = function(...args) {
-			try { before.apply(this, args) } catch(_) {}
-			return original.apply(this, args)
-		}
+	const blit = P.blitFramebuffer
+	const bind = P.bindFramebuffer
+	if(typeof blit !== 'function' || typeof bind !== 'function') return
+	let toCanvas = true, frames = 0, slowFrames = 0, beats = 0, beatFrames = 0
+	let lastFrame = performance.now(), lastBeat = 0, lastPing = 0
+	P.bindFramebuffer = function(target, framebuffer) {
+		if(target !== 0x8CA8) toCanvas = !framebuffer // everything except READ_FRAMEBUFFER
+		return bind.call(this, target, framebuffer)
 	}
-	const setCap = (cap, on) => {
-		if(cap === BLEND) S.blend = on
-		else if(cap === DEPTH_TEST) S.depthTest = on
-		else if(cap === SCISSOR_TEST) S.scissor = on
-	}
-	wrap('enable', cap => setCap(cap, true))
-	wrap('disable', cap => setCap(cap, false))
-	wrap('depthMask', on => { S.depthMask = !!on })
-	wrap('colorMask', (r, g, b, a) => { S.colorMask = ((r ? 'r' : '') + (g ? 'g' : '') + (b ? 'b' : '') + (a ? 'a' : '')) || 'none' })
-	wrap('blendFunc', (src, dst) => { S.blend2 = factor(src) + '/' + factor(dst) })
-	wrap('blendFuncSeparate', (src, dst, srcA, dstA) => { S.blend2 = factor(src) + '/' + factor(dst) + (srcA !== src || dstA !== dst ? ',' + factor(srcA) + '/' + factor(dstA) : '') })
-	wrap('viewport', (x, y, w, h) => { S.viewport = w + 'x' + h })
-	wrap('bindFramebuffer', (target, fb) => {
-		if(target !== FB && target !== DRAW_FB) return
-		if(fb !== S.drawFb) frame.fbSwitches++
-		S.drawFb = fb
-	})
-	wrap('clear', mask => {
-		if(frame.clears.length >= 10) return
-		const bits = (mask & 0x4000 ? 'C' : '') + (mask & 0x100 ? 'Z' : '') + (mask & 0x400 ? 'S' : '')
-		frame.clears.push(bits + (S.scissor ? '(scissor)' : '') + (S.depthMask ? '' : '(nozwrite)') +
-			(S.colorMask !== 'rgba' ? '(mask:' + S.colorMask + ')' : '') + (S.drawFb ? '' : '@screen') + '@' + S.viewport)
-	})
-	const onDraw = () => {
-		frame.draws++
-		if(S.blend) { frame.blendDraws++; frame.funcs[S.blend2] = (frame.funcs[S.blend2] || 0) + 1 }
-		if(!S.depthTest) frame.noDepthTest++
-		if(!S.depthMask) frame.noDepthWrite++
-		if(S.colorMask === 'none') frame.noColor++
-	}
-	for(const name of ['drawElements', 'drawArrays', 'drawRangeElements', 'drawElementsInstanced', 'drawArraysInstanced']) wrap(name, onDraw)
-	// Texture uploads: lit surfaces render black, so check whether the texel
-	// data that reaches WebGL is actually filled in (lightmap pages are
-	// updated with texSubImage2D). Logs the first few uploads with a sample of
-	// their bytes.
-	const U = { rowLength: 0, skipPixels: 0, skipRows: 0 }
-	wrap('pixelStorei', (pname, value) => {
-		if(pname === 0x0CF2) U.rowLength = value
-		else if(pname === 0x0CF4) U.skipPixels = value
-		else if(pname === 0x0CF3) U.skipRows = value
-	})
-	const BYTES_PER_TEXEL = { 0x1908: 4, 0x1907: 3, 0x1909: 1, 0x190A: 2, 0x1903: 1, 0x8227: 2 }
-	const sampleTexels = (w, h, format, type, data, offset) => {
-		if(!data || typeof data !== 'object' || type !== 0x1401) return 'no-data'
-		const bpp = BYTES_PER_TEXEL[format]
-		if(!bpp) return 'fmt 0x' + format.toString(16)
-		const rowBytes = (U.rowLength || w) * bpp
-		const base = (offset || 0) + U.skipRows * rowBytes + U.skipPixels * bpp
-		const rows = Math.min(h, 16), cols = Math.min(w * bpp, 512)
-		let sum = 0, n = 0, nonzero = 0
-		for(let y = 0; y < rows; y++) {
-			const row = base + Math.floor(y * h / rows) * rowBytes
-			for(let x = 0; x < cols; x++) {
-				const v = data[row + x] | 0
-				sum += v; n++; if(v) nonzero++
-			}
-		}
-		return n ? `mean ${Math.round(sum / n)} nonzero ${Math.round(100 * nonzero / n)}%` : 'empty'
-	}
-	let subUploadLogs = 0, imageUploadLogs = 0
-	wrap('texSubImage2D', (target, level, x, y, w, h, format, type, data, offset) => {
-		frame.uploads++
-		if(subUploadLogs >= 10 || w * h < 64) return
-		subUploadLogs++
-		render360Log(`[Render360 GL] texSubImage2D ${w}x${h} at ${x},${y} level ${level} fmt 0x${Number(format).toString(16)} rowLength ${U.rowLength}: ${sampleTexels(w, h, format, type, data, offset)}`)
-	})
-	wrap('texImage2D', (target, level, internalformat, w, h, border, format, type, data, offset) => {
-		frame.uploads++
-		if(imageUploadLogs >= 8 || level !== 0 || w < 128 || h < 128 || typeof w !== 'number') return
-		imageUploadLogs++
-		render360Log(`[Render360 GL] texImage2D ${w}x${h} ifmt 0x${Number(internalformat).toString(16)} fmt 0x${Number(format).toString(16)}: ${sampleTexels(w, h, format, type, data, offset)}`)
-	})
-
-	// GPU buffer read-backs stall Safari until the GPU catches up; count them.
-	wrap('getBufferSubData', (target, offset, dst, dstOffset, length) => {
-		frame.readbacks++
-		frame.readbackBytes += Number(length) || 0
-	})
-
-	// Error hunt: during a few frames, check glGetError after every call and
-	// name the calls WebGL rejects (diagnostics show a GL error every frame).
-	let hunting = false
-	const huntFound = new Map()
-	const fmtArg = a => typeof a === 'number'
-		? (Number.isInteger(a) && a > 255 ? '0x' + a.toString(16) : String(a))
-		: (a === null ? 'null' : (a?.constructor?.name || typeof a))
-	const getError = P.getError
-	const huntOriginals = new Map()
-	// Wrappers go on only for the hunt window and come off after, so normal
-	// frames pay nothing for them.
-	const startHunt = () => {
-		for(const name of Object.getOwnPropertyNames(P)) {
-			if(name === 'getError' || name === 'constructor' || name === 'isContextLost') continue
-			const desc = Object.getOwnPropertyDescriptor(P, name)
-			if(!desc || typeof desc.value !== 'function') continue
-			const original = desc.value
-			huntOriginals.set(name, original)
-			P[name] = function(...args) {
-				const result = original.apply(this, args)
-				let e = 0
-				try { e = getError.call(this) } catch(_) {}
-				if(e && huntFound.size < 12) {
-					const key = name + ':' + e
-					let status = ''
-					if(e === 0x506) {
-						try { status = ' fbstatus 0x' + this.checkFramebufferStatus(0x8CA9).toString(16) + '/0x' + this.checkFramebufferStatus(0x8CA8).toString(16) } catch(_) {}
-					}
-					if(!huntFound.has(key)) huntFound.set(key, `${name}(${args.slice(0, 7).map(fmtArg).join(', ')}) -> 0x${e.toString(16)}${status}`)
-				}
-				return result
-			}
-		}
-		hunting = true
-	}
-	const stopHunt = () => {
-		for(const [name, original] of huntOriginals) P[name] = original
-		huntOriginals.clear()
-		hunting = false
-	}
-	// Profile windows: count WebGL calls by name and time spent inside them,
-	// to tell a GPU/driver-bound frame from one where the engine's own code
-	// (or a blocking read) eats the time.
-	const profOriginals = new Map()
-	let profCounts = null, profGlMs = 0, profStart = 0
-	const startProfile = () => {
-		profCounts = new Map(); profGlMs = 0; profStart = performance.now()
-		for(const name of Object.getOwnPropertyNames(P)) {
-			if(name === 'constructor') continue
-			const desc = Object.getOwnPropertyDescriptor(P, name)
-			if(!desc || typeof desc.value !== 'function') continue
-			const original = desc.value
-			profOriginals.set(name, original)
-			P[name] = function(...args) {
-				const t0 = performance.now()
-				const result = original.apply(this, args)
-				const dt = performance.now() - t0
-				profGlMs += dt
-				const c = profCounts.get(name)
-				if(c) { c.n++; c.ms += dt } else profCounts.set(name, { n: 1, ms: dt })
-				return result
-			}
-		}
-	}
-	const stopProfile = (label) => {
-		for(const [name, original] of profOriginals) P[name] = original
-		profOriginals.clear()
-		const wall = performance.now() - profStart
-		const top = [...profCounts.entries()].sort((a, b) => b[1].ms - a[1].ms).slice(0, 8)
-			.map(([k, v]) => `${k} x${v.n} ${v.ms.toFixed(0)}ms`).join(', ')
-		render360Log(`[Render360 GL] profile ${label}: ${(wall / 1000).toFixed(1)} s wall, ${(profGlMs / 1000).toFixed(1)} s inside WebGL; top: ${top}`)
-		profCounts = null
-	}
-	const PROFILE_WINDOWS = [[11, 13], [60, 63], [240, 243]]
-	const HUNT_WINDOWS = [[6, 8], [200, 203], [450, 453]]
-
-	// Heartbeat: a line every ~10 s while frames are being presented, so a
-	// freeze shows up as the time the lines stop.
-	let lastBeat = 0, beatFrames = 0, beats = 0, slowFrames = 0, lastPing = 0
-
-	wrap('blitFramebuffer', function() {
-		if(S.drawFb) return
+	P.blitFramebuffer = function(a, b, c, d, e, f, g, h, mask, filter) {
+		blit.call(this, a, b, c, d, e, f, g, h, mask, filter)
+		if(!toCanvas) return
 		// A blit to the canvas is ToGL presenting a frame.
 		frames++
-		for(const [start, end] of PROFILE_WINDOWS) {
-			if(frames === start && !profCounts && !hunting) startProfile()
-			if(frames === end && profCounts) stopProfile(`frames ${start}-${end}`)
-		}
-		for(const [start, end] of HUNT_WINDOWS) {
-			if(frames === start && !hunting) { try { getError.call(this) } catch(_) {} startHunt() }
-			if(frames === end && hunting) {
-				stopHunt()
-				render360Log(`[Render360 GL] error hunt frames ${start}-${end}: ${[...huntFound.values()].join(' | ') || 'no GL errors'}`)
-				huntFound.clear()
-			}
-		}
-		const now = performance.now()
+		const now = performance.now(), ms = now - lastFrame
+		lastFrame = now
 		if(now - lastPing > 2000) {
 			lastPing = now
 			try { render360CrashChannel?.postMessage({ type: 'render360-frame', launchId: render360LaunchId, frames }) } catch(_) {}
 		}
-		const frameMs = now - frame.start
-		if(frameMs > 1500 && slowFrames < 15) {
+		if(ms > 1500 && slowFrames < 15) {
 			slowFrames++
-			render360Log(`[Render360 GL] slow frame ${frames}: ${(frameMs / 1000).toFixed(1)} s, ${frame.draws} draws, ${frame.uploads} uploads, ${frame.readbacks} buffer read-backs (${Math.round(frame.readbackBytes / 1024)} KiB)`)
-			if(profCounts) stopProfile(`through slow frame ${frames}`)
+			render360Log(`[Render360 GL] slow frame ${frames}: ${(ms / 1000).toFixed(1)} s`)
 		}
 		if(!lastBeat) { lastBeat = now; beatFrames = frames }
 		else if(now - lastBeat > 10000 && beats < 60) {
 			beats++
-			const fps = (frames - beatFrames) * 1000 / (now - lastBeat)
-			render360Log(`[Render360 GL] alive: frame ${frames}, ${fps.toFixed(1)} fps, ${frame.draws} draws, ${frame.uploads} uploads, ${frame.readbacks} read-backs this frame`)
+			render360Log(`[Render360 GL] alive: frame ${frames}, ${((frames - beatFrames) * 1000 / (now - lastBeat)).toFixed(1)} fps`)
 			lastBeat = now; beatFrames = frames
 		}
-		if(REPORT_AT.has(frames) || (frames > 600 && frames % 900 === 0 && reports < 20)) {
-			reports++
-			let err = 0
-			try { err = this.getError() } catch(_) {}
-			const funcs = Object.entries(frame.funcs).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, v]) => k + ' x' + v).join(', ')
-			render360Log(`[Render360 GL] frame ${frames}: draws ${frame.draws}, blended ${frame.blendDraws} [${funcs}], ` +
-				`no-depth-test ${frame.noDepthTest}, no-depth-write ${frame.noDepthWrite}, no-color ${frame.noColor}, ` +
-				`fb-switches ${frame.fbSwitches}, clears ${frame.clears.join(' ') || 'none'}, glError 0x${err.toString(16)}`)
-		}
-		resetFrame()
-	})
+	}
 })()
 
 // A Worker's uncaught error reaches the page only as "Pthread 0x... sent an
@@ -1206,6 +1034,10 @@ if(render360IsWindow) {
 				this.i32 = new Int32Array(d.sab);
 				this.frac = 0;
 				this.abs = 0;
+				this.l = this.r = 0;      // last output, for fades
+				this.gain = 1;
+				this.gap = 0;             // frames of silence in this gap
+				this.drops = this.lost = this.told = 0;
 			};
 		}
 		process(inputs, outputs) {
@@ -1232,18 +1064,45 @@ if(render360IsWindow) {
 				const next = frame + 1 === frames ? 0 : frame + 1;
 				const a = base + frame * 2, b = base + next * 2;
 				const l0 = this.i16[a], r0 = this.i16[a + 1];
-				L[i] = (l0 + (this.i16[b] - l0) * frac) / 32768;
-				if (R !== L) R[i] = (r0 + (this.i16[b + 1] - r0) * frac) / 32768;
+				if (this.gap) this.resume(c);
+				if (this.gain < 1) this.gain = Math.min(1, this.gain + 1 / 256);
+				this.l = (l0 + (this.i16[b] - l0) * frac) / 32768 * this.gain;
+				this.r = (r0 + (this.i16[b + 1] - r0) * frac) / 32768 * this.gain;
+				L[i] = this.l;
+				if (R !== L) R[i] = this.r;
 				frac += step;
 				const whole = frac | 0;
 				frac -= whole;
 				frame = (frame + whole) % frames;
 				this.abs += whole;
 			}
-			for (; i < L.length; i++) { L[i] = 0; if (R !== L) R[i] = 0; }
+			// Out of data: fade the last sample to silence instead of a click.
+			for (; i < L.length; i++) {
+				this.gap++;
+				L[i] = this.l *= 0.97;
+				this.r *= 0.97;
+				if (R !== L) R[i] = this.r;
+			}
 			this.frac = frac;
 			Atomics.store(this.i32, c.readIdx, frame << 2);
+			if (this.drops !== this.told && currentTime > (this.next || 0)) {
+				this.next = currentTime + 10;
+				this.told = this.drops;
+				this.port.postMessage({ drops: this.drops, ms: Math.round(this.lost / sampleRate * 1000) });
+			}
 			return true;
+		}
+		// Data is back. A gap longer than the whole ring is a load, which mixing
+		// further ahead could not have covered. Report the others to the mixer,
+		// which then keeps more sound ready.
+		resume(c) {
+			if (this.gap < (c.bytes >> 2) && c.dropIdx >= 0) {
+				Atomics.add(this.i32, c.dropIdx, 1);
+				this.drops++;
+				this.lost += this.gap;
+			}
+			this.gap = 0;
+			this.gain = 0;
 		}
 	}
 	registerProcessor('render360-ring', Render360Ring);
@@ -1265,11 +1124,11 @@ if(render360IsWindow) {
 		else resumeAudio()
 	})
 
-	Module.render360AudioStart = (buf, bytes, readPosPtr, pausePtr, rate, paintedPtr) => {
+	Module.render360AudioStart = (buf, bytes, readPosPtr, pausePtr, rate, paintedPtr, dropPtr) => {
 		try { if(navigator.audioSession) navigator.audioSession.type = 'playback' } catch(_) {}
 		const sab = (typeof wasmMemory !== 'undefined' && wasmMemory) ? wasmMemory.buffer : HEAP8.buffer
 		const config = { sab, buf, bytes, readIdx: readPosPtr >> 2, pauseIdx: pausePtr >> 2, rate,
-			paintedIdx: paintedPtr ? paintedPtr >> 2 : -1 }
+			paintedIdx: paintedPtr ? paintedPtr >> 2 : -1, dropIdx: dropPtr ? dropPtr >> 2 : -1 }
 		const AC = window.AudioContext || window.webkitAudioContext
 		if(!AC) { Module.printErr?.('[Render360 audio] Web Audio unavailable'); return }
 		let ctx
@@ -1282,6 +1141,7 @@ if(render360IsWindow) {
 				URL.revokeObjectURL(url)
 				if(audio?.ctx !== ctx) return
 				const node = new AudioWorkletNode(ctx, 'render360-ring', { numberOfInputs: 0, outputChannelCount: [2] })
+				node.port.onmessage = ({ data }) => Module.print?.(`[Render360 audio] ${data.drops} short dropouts so far (${data.ms} ms)`)
 				node.port.postMessage(config)
 				node.connect(ctx.destination)
 				audio.node = node

@@ -452,6 +452,16 @@ static SpewRetval_t _SpewMessage( SpewType_t spewType, const char *pGroupName, i
 #endif
 	g_DbgLogger.Write( pTempBuffer );
 
+#ifdef __EMSCRIPTEN__
+	// The page shows this line to the player (see emscripten/shell.html). Without
+	// it a fatal error reads only "native code called abort()".
+	if ( spewType == SPEW_ERROR )
+	{
+		fprintf( stderr, "[Render360 engine error] %s\n", pTempBuffer );
+		fflush( stderr );
+	}
+#endif
+
 	g_pSpewInfo = &spewInfo;
 	ret = s_SpewOutputFunc( spewType, pTempBuffer );
 	g_pSpewInfo = NULL;

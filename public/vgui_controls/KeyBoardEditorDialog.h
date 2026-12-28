@@ -14,7 +14,7 @@
 #include "vgui_controls/PropertySheet.h"
 #include "vgui_controls/PropertyPage.h"
 
-class VControlsListPanel;
+class CKeyBoardEditorListPanel;
 
 namespace vgui
 {
@@ -68,7 +68,7 @@ protected:
 	Panel			*m_pPanel;
 	KeyBindingContextHandle_t m_Handle;
 
-	VControlsListPanel	*m_pList;
+	CKeyBoardEditorListPanel	*m_pList;
 
 	struct SaveMapping_t
 	{

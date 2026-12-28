@@ -1206,7 +1206,16 @@ static void FillD3DCaps9( const GLMRendererInfoFields &glmRendererInfo, D3DCAPS9
 	pCaps->FakeSRGBWrite			=	true;//!glmRendererInfo.m_hasGammaWrites;
 	pCaps->CanDoSRGBReadFromRTs		=	true;//!glmRendererInfo.m_cantAttachSRGB;
 	pCaps->MixedSizeTargets			=	glmRendererInfo.m_hasMixedAttachmentSizes;
+#ifdef __EMSCRIPTEN__
+	// Int16 textures switch the engine to integer HDR: 16-bit lightmaps plus an exposure
+	// driven by per-frame occlusion queries, which WebGL cannot answer in time. Safari has
+	// EXT_texture_norm16 and drew lightmapped walls wrong because of it; browsers without
+	// the extension already used the LDR path, which is right everywhere.
+	pCaps->SupportInt16Format = false;
+	printf( "[Render360 GL] lighting: LDR lightmaps (browser norm16: %s)\n", gGL->m_bHave_GL_EXT_texture_norm16 ? "yes" : "no" );
+#else
 	pCaps->SupportInt16Format = gGL->m_bHave_GL_EXT_texture_norm16;
+#endif
 #endif
 }
 
@@ -1301,6 +1310,15 @@ HRESULT IDirect3D9::GetAdapterIdentifier( UINT Adapter, DWORD Flags, D3DADAPTER_
 	
 	return S_OK;
 }
+
+// 16-bit BGRA texture data (GL_BGRA with a *_REV type) does not exist in WebGL 2:
+// such a texture gets no image and samples black. Report those formats as
+// unsupported there, so the material system loads the images as 8888.
+#ifdef __EMSCRIPTEN__
+#define WEB_REJECTED_FORMAT_USAGE 0
+#else
+#define WEB_REJECTED_FORMAT_USAGE ( D3DUSAGE_DYNAMIC | D3DUSAGE_AUTOGENMIPMAP | D3DUSAGE_QUERY_FILTER )
+#endif
 
 HRESULT IDirect3D9::CheckDeviceFormat(UINT Adapter,D3DDEVTYPE DeviceType,D3DFORMAT AdapterFormat,DWORD Usage,D3DRESOURCETYPE RType,D3DFORMAT CheckFormat)
 {
@@ -1433,13 +1451,13 @@ HRESULT IDirect3D9::CheckDeviceFormat(UINT Adapter,D3DDEVTYPE DeviceType,D3DFORM
 						break;
 						
 							// going to need to go back and double check all of these..
-						case D3DFMT_X1R5G5B5:		legalUsage	=	D3DUSAGE_DYNAMIC | D3DUSAGE_AUTOGENMIPMAP | D3DUSAGE_QUERY_FILTER;
+						case D3DFMT_X1R5G5B5:		legalUsage	=	WEB_REJECTED_FORMAT_USAGE;
 						break;
 						
-						case D3DFMT_A4R4G4B4:		legalUsage	=	D3DUSAGE_DYNAMIC | D3DUSAGE_AUTOGENMIPMAP | D3DUSAGE_QUERY_FILTER;
+						case D3DFMT_A4R4G4B4:		legalUsage	=	WEB_REJECTED_FORMAT_USAGE;
 						break;
 
-						case D3DFMT_A1R5G5B5:		legalUsage	=	D3DUSAGE_DYNAMIC | D3DUSAGE_AUTOGENMIPMAP | D3DUSAGE_QUERY_FILTER;
+						case D3DFMT_A1R5G5B5:		legalUsage	=	WEB_REJECTED_FORMAT_USAGE;
 						break;
 						
 						case D3DFMT_V8U8:			legalUsage	=	D3DUSAGE_DYNAMIC | D3DUSAGE_AUTOGENMIPMAP | D3DUSAGE_QUERY_FILTER;
@@ -3964,6 +3982,25 @@ HRESULT IDirect3DDevice9::CreatePixelShader(CONST DWORD* pFunction,IDirect3DPixe
 				{
 					glslPixelShaderOptions |= D3DToGL_OptionSRGBWriteSuffix;
 				}
+
+				if ( IsWasm() )
+				{
+					// Only the shaders that read a render target pay for the check.
+					static const char *s_pReadsRenderTarget[] =
+					{
+						"refract", "water", "blurfilter", "downsample", "bloom", "engine_post",
+						"motion_blur", "monitorscreen", "screenspace", "windowimposter", "accumbuff",
+						"shatteredglass", "unlit", "cloak", "aftershock", "haloadd",
+					};
+					for ( int i = 0; i < ARRAYSIZE( s_pReadsRenderTarget ); i++ )
+					{
+						if ( V_stristr( pShaderName, s_pReadsRenderTarget[i] ) )
+						{
+							glslPixelShaderOptions |= D3DToGL_OptionSRGBReadFromRT;
+							break;
+						}
+					}
+				}
 			}
 		}
 
@@ -5678,6 +5715,10 @@ HRESULT IDirect3DDevice9::DrawIndexedPrimitive( D3DPRIMITIVETYPE Type,INT BaseVe
 	}
 
 	g_nTotalDrawsOrClears++;
+#ifdef __EMSCRIPTEN__
+	if ( !( g_nTotalDrawsOrClears & 31 ) )
+		Plat_RunIdleCallback();
+#endif
 
 #if GL_BATCH_PERF_ANALYSIS
 	m_nTotalPrims += primCount;

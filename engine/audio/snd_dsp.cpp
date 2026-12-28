@@ -699,7 +699,7 @@ typedef int fix20int;
 
 typedef void * (*prc_Param_t)( void *pprc );					// individual processor allocation functions
 typedef int (*prc_GetNext_t) ( void *pdata, int x );			// get next function for processor
-typedef int (*prc_GetNextN_t) ( void *pdata,  portable_samplepair_t *pbuffer, int SampleCount, int op);	// batch version of getnext
+typedef void (*prc_GetNextN_t) ( void *pdata,  portable_samplepair_t *pbuffer, int SampleCount, int op);	// batch version of getnext
 typedef void (*prc_Free_t) ( void *pdata );						// free function for processor
 typedef void (*prc_Mod_t) (void *pdata, float v);				// modulation function for processor	
 
@@ -9121,13 +9121,14 @@ bool DSP_LoadPresetFile( void )
 	
 	g_cpsettemplates = cpresets;
 
-	g_psettemplates = new pset_t[cpresets];
+	// preset 0 is copied for every channel even if the file has no presets
+	g_psettemplates = new pset_t[max( cpresets, 1 )];
 	if (!g_psettemplates) 
 	{ 
 		Warning( "DSP Preset Loader: Out of memory.\n");
 		goto load_exit; 
 	}
-	memset (g_psettemplates, 0, cpresets * sizeof(pset_t));
+	memset (g_psettemplates, 0, max( cpresets, 1 ) * sizeof(pset_t));
 
 
 	// parse presets into g_psettemplates array

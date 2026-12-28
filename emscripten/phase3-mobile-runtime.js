@@ -334,6 +334,9 @@
   function rememberStartup(text) {
     const line = String(text || '').trim()
     if(!line) return
+    // The frame watchdog's own lines quote the last phase; taking one as a new
+    // checkpoint would replace that phase with the watchdog's message.
+    if(line.startsWith('[Render360 GL]')) return
     const meaningful =
       line.includes('[Render360 startup]') ||
       /(?:filesystem|gameinfo\.txt|engine error|unable to|failed to mount|startup failed)/i.test(line)

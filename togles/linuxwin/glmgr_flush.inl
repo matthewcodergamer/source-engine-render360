@@ -488,6 +488,38 @@ FORCEINLINE void GLMContext::FlushDrawStates( uint nStartIndex, uint nEndIndex, 
 			gGL->glUniform1f( m_pBoundPair->m_locAlphaRef, m_AlphaTestFunc.GetData().ref );			
 	}
 
+#ifdef __EMSCRIPTEN__
+	// D3DRS_SRGBWRITEENABLE and D3DSAMP_SRGBTEXTURE on render targets, done in the shader.
+	if ( m_pBoundPair->m_locFragmentFakeSRGBEnable >= 0 )
+	{
+		const float flSRGBWrite = m_FakeBlendEnableSRGB ? 1.0f : 0.0f;
+		if ( m_pBoundPair->m_fakeSRGBEnableValue != flSRGBWrite )
+		{
+			m_pBoundPair->m_fakeSRGBEnableValue = flSRGBWrite;
+			gGL->glUniform1f( m_pBoundPair->m_locFragmentFakeSRGBEnable, flSRGBWrite );
+		}
+	}
+
+	if ( m_pBoundPair->m_bHasSRGBRead )
+	{
+		for ( int i = 0; i < GLM_SAMPLER_COUNT; i++ )
+		{
+			if ( m_pBoundPair->m_locSRGBRead[i] < 0 )
+				continue;
+
+			const CGLMTex *pTex = m_samplers[i].m_pBoundTex;
+			const uint nFlags = pTex ? pTex->m_layout->m_key.m_texFlags : 0;
+			const bool bDecode = m_samplers[i].m_samp.m_packed.m_srgb && ( nFlags & kGLMTexRenderable ) && !( nFlags & kGLMTexSRGB );
+			const float flSRGBRead = bDecode ? 1.0f : 0.0f;
+			if ( m_pBoundPair->m_flSRGBRead[i] != flSRGBRead )
+			{
+				m_pBoundPair->m_flSRGBRead[i] = flSRGBRead;
+				gGL->glUniform1f( m_pBoundPair->m_locSRGBRead[i], flSRGBRead );
+			}
+		}
+	}
+#endif
+
 	Assert( ( m_pDevice->m_streams[0].m_vtxBuffer && ( m_pDevice->m_streams[0].m_vtxBuffer->m_vtxBuffer == m_pDevice->m_vtx_buffers[0] ) ) || ( ( !m_pDevice->m_streams[0].m_vtxBuffer ) && ( m_pDevice->m_vtx_buffers[0] == m_pDevice->m_pDummy_vtx_buffer ) ) );
 	Assert( ( m_pDevice->m_streams[1].m_vtxBuffer && ( m_pDevice->m_streams[1].m_vtxBuffer->m_vtxBuffer == m_pDevice->m_vtx_buffers[1] ) ) || ( ( !m_pDevice->m_streams[1].m_vtxBuffer ) && ( m_pDevice->m_vtx_buffers[1] == m_pDevice->m_pDummy_vtx_buffer ) ) );
 	Assert( ( m_pDevice->m_streams[2].m_vtxBuffer && ( m_pDevice->m_streams[2].m_vtxBuffer->m_vtxBuffer == m_pDevice->m_vtx_buffers[2] ) ) || ( ( !m_pDevice->m_streams[2].m_vtxBuffer ) && ( m_pDevice->m_vtx_buffers[2] == m_pDevice->m_pDummy_vtx_buffer ) ) );

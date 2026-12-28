@@ -108,11 +108,23 @@ private:
 	int			m_partialWrite;
 	int			m_paintedEnd;		// web: last sample time written into the ring
 
+#ifdef __EMSCRIPTEN__
+	int			m_dropouts;			// web: short gaps heard, counted by the reader
+	int			m_dropoutsSeen;
+	float		m_flExtraAhead;		// extra mix-ahead for devices that need it
+	double		m_flNextRelax;
+#endif
+
 	// Memory for the wave data
 	uint8_t		*m_pBuffer;
 };
 
 static CAudioDeviceSDLAudio *g_wave = NULL;
+
+#ifdef __EMSCRIPTEN__
+extern void S_IdleUpdate( void );
+extern void S_StartIdleMixThread( void );
+#endif
 
 //-----------------------------------------------------------------------------
 // Constructor (just lookup SDL entry points, real work happens in this->Init())
@@ -120,6 +132,11 @@ static CAudioDeviceSDLAudio *g_wave = NULL;
 CAudioDeviceSDLAudio::CAudioDeviceSDLAudio()
 {
 	m_devId = 0;
+#ifdef __EMSCRIPTEN__
+	m_dropouts = m_dropoutsSeen = 0;
+	m_flExtraAhead = 0.0f;
+	m_flNextRelax = 0.0;
+#endif
 }
 
 //-----------------------------------------------------------------------------
@@ -243,11 +260,14 @@ void CAudioDeviceSDLAudio::OpenWaveOut( void )
 	// same 'callHandler' message Emscripten's own proxying understands.
 	EM_ASM({
 		if (typeof ENVIRONMENT_IS_PTHREAD !== 'undefined' && ENVIRONMENT_IS_PTHREAD) {
-			postMessage({ cmd: 'callHandler', handler: 'render360AudioStart', args: [$0, $1, $2, $3, $4, $5] });
+			postMessage({ cmd: 'callHandler', handler: 'render360AudioStart', args: [$0, $1, $2, $3, $4, $5, $6] });
 		} else if (Module.render360AudioStart) {
-			Module.render360AudioStart($0, $1, $2, $3, $4, $5);
+			Module.render360AudioStart($0, $1, $2, $3, $4, $5, $6);
 		}
-	}, m_pBuffer, WAV_BUFFER_SIZE * WAV_BUFFERS, &m_readPos, &m_pauseCount, SOUND_DMA_SPEED, &m_paintedEnd);
+	}, m_pBuffer, WAV_BUFFER_SIZE * WAV_BUFFERS, &m_readPos, &m_pauseCount, SOUND_DMA_SPEED, &m_paintedEnd, &m_dropouts);
+	// Keep the ring full between frames, and between draw calls in long ones.
+	S_StartIdleMixThread();
+	Plat_SetIdleCallback( S_IdleUpdate );
 	DevMsg( "Render360: web audio ring %d bytes at %d Hz\n", WAV_BUFFER_SIZE * WAV_BUFFERS, SOUND_DMA_SPEED );
 	return;
 #endif
@@ -300,6 +320,7 @@ void CAudioDeviceSDLAudio::CloseWaveOut( void )
 #ifdef __EMSCRIPTEN__
 	if (m_devId)
 	{
+		Plat_SetIdleCallback( NULL );
 		EM_ASM({
 			if (typeof ENVIRONMENT_IS_PTHREAD !== 'undefined' && ENVIRONMENT_IS_PTHREAD) {
 				postMessage({ cmd: 'callHandler', handler: 'render360AudioStop', args: [] });
@@ -356,6 +377,24 @@ int CAudioDeviceSDLAudio::PaintBegin( float mixAheadTime, int soundtime, int pai
 	//  soundtime - total samples that have been played out to hardware at dmaspeed
 	//  paintedtime - total samples that have been mixed at speed
 	//  endtime - target for samples in mixahead buffer at speed
+#ifdef __EMSCRIPTEN__
+	// A short mix-ahead keeps sounds close to the button press. If the reader
+	// still ran dry, this device needs more: grow quickly, shrink slowly.
+	const int dropouts = __atomic_load_n( &m_dropouts, __ATOMIC_ACQUIRE );
+	const double now = Plat_FloatTime();
+	if ( dropouts != m_dropoutsSeen )
+	{
+		m_dropoutsSeen = dropouts;
+		m_flExtraAhead = MIN( m_flExtraAhead + 0.04f, 0.2f );
+		m_flNextRelax = now + 30.0;
+	}
+	else if ( m_flExtraAhead > 0.0f && now > m_flNextRelax )
+	{
+		m_flExtraAhead = MAX( m_flExtraAhead - 0.02f, 0.0f );
+		m_flNextRelax = now + 30.0;
+	}
+	mixAheadTime += m_flExtraAhead;
+#endif
 	unsigned int endtime = soundtime + mixAheadTime * DeviceDmaSpeed();
 	
 	int samps = DeviceSampleCount() >> (DeviceChannels()-1);
@@ -622,9 +661,7 @@ void CAudioDeviceSDLAudio::StopAllSounds( void )
 void CAudioDeviceSDLAudio::ApplyDSPEffects( int idsp, portable_samplepair_t *pbuffront, portable_samplepair_t *pbufrear, portable_samplepair_t *pbufcenter, int samplecount )
 {
 	//SX_RoomFX( endtime, filter, timefx );
-#ifndef __EMSCRIPTEN__ // FIXME
 	DSP_Process( idsp, pbuffront, pbufrear, pbufcenter, samplecount );
-#endif
 }
 
 #endif // !DEDICATED

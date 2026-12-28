@@ -1407,6 +1407,12 @@ bool NET_ReceiveDatagram ( const int sock, netpacket_t * packet )
 	Assert ( packet );
 	Assert ( net_multiplayer );
 
+#ifdef __EMSCRIPTEN__
+	// There are no UDP sockets in a browser, and every recvfrom() is a blocking round trip
+	// to the page's main thread (several per frame). Single player uses the loopback queues.
+	return false;
+#endif
+
 	struct sockaddr	from;
 	int				fromlen = sizeof(from);
 	int				net_socket = net_sockets[packet->source].hUDP;

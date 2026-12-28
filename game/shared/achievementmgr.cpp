@@ -338,6 +338,7 @@ bool CAchievementMgr::Init()
 //-----------------------------------------------------------------------------
 void CAchievementMgr::PostInit()
 {
+#ifndef __EMSCRIPTEN__	// a browser thread costs tens of MB; SaveGlobalState writes the small file directly
 	if ( !g_AchievementSaveThread.IsAlive() )
 	{
 		g_AchievementSaveThread.Start();
@@ -348,6 +349,7 @@ void CAchievementMgr::PostInit()
 		}
 #endif // WIN32
 	}
+#endif // !__EMSCRIPTEN__
 
 	// get current game dir
 	const char *pGameDir = COM_GetModDirectory();
@@ -400,7 +402,8 @@ void CAchievementMgr::PostInit()
 //-----------------------------------------------------------------------------
 void CAchievementMgr::Shutdown()
 {
-	g_AchievementSaveThread.CallWorker( CAchievementSaveThread::EXIT );
+	if ( g_AchievementSaveThread.IsAlive() )
+		g_AchievementSaveThread.CallWorker( CAchievementSaveThread::EXIT );
 
 	SaveGlobalState( false ); // we just told the thread to shutdown so don't try an async save here
 
@@ -854,7 +857,7 @@ void CAchievementMgr::SaveGlobalState( bool bAsync )
         }
 	}
 
-	if ( !bAsync )
+	if ( !bAsync || !g_AchievementSaveThread.IsAlive() )
 	{
 		WriteAchievementGlobalState( pKV, m_bPersistToSteamCloud );
 	}

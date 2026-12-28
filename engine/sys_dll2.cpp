@@ -1499,11 +1499,15 @@ void StopGProfiler()
 }
 
 #ifdef __EMSCRIPTEN__
+extern void S_SetEngineIdle( bool bIdle );
+
 void em_loop_iteration()
 {
+	S_SetEngineIdle( false );
 	ThreeState_t state = s_EngineAPI.MainLoopIter();
 	(void)state;
 	// TODO: Restart on TRS_TRUE or just quit on TRS_FALSE
+	S_SetEngineIdle( true );
 }
 
 bool CEngineAPI::MainLoop()

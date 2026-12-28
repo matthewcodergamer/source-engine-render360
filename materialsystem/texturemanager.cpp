@@ -1026,8 +1026,14 @@ public:
 			m_asyncScratchVTFs.PushItem( CreateVTFTexture() );
 		}
 
+#ifdef __EMSCRIPTEN__
+		// Started with the first job. A browser thread costs tens of MB, and
+		// this one would only sleep: Portal has no streamed textures.
+		m_LoaderThread = NULL;
+#else
 		// Do this after everything else. 
 		m_LoaderThread = CreateSimpleThread( AsyncLoader::LoaderMain, this );
+#endif
 	}
 
 	~AsyncLoader()
@@ -1047,6 +1053,10 @@ public:
 
 		// TODO: This could be made faster by keeping a pool of these things.
 		m_pendingJobs.PushItem( new AsyncLoadJob_t( job ) );
+#ifdef __EMSCRIPTEN__
+		if ( !m_LoaderThread )
+			m_LoaderThread = CreateSimpleThread( AsyncLoader::LoaderMain, this );
+#endif
 	}
 
 	void Shutdown()
@@ -1054,7 +1064,8 @@ public:
 		tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s", __FUNCTION__ );
 
 		m_bQuit = true;
-		ThreadJoin( m_LoaderThread );		
+		if ( m_LoaderThread )
+			ThreadJoin( m_LoaderThread );		
 	}
 
 	void ThreadMain_Update()
@@ -1156,9 +1167,12 @@ public:
 	AsyncReader()
 	: m_bQuit( false )
 	{
-
+#ifdef __EMSCRIPTEN__
+		m_HelperThread = NULL;	// started with the first job, see AsyncLoader
+#else
 		// Do this after everything else. 
 		m_HelperThread = CreateSimpleThread( AsyncReader::ReaderMain, this );
+#endif
 	}
 
 	void AsyncReadback( AsyncReadJob_t* job )
@@ -1166,6 +1180,10 @@ public:
 		tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s", __FUNCTION__ );
 
 		m_requestedCopies.PushItem( job );
+#ifdef __EMSCRIPTEN__
+		if ( !m_HelperThread )
+			m_HelperThread = CreateSimpleThread( AsyncReader::ReaderMain, this );
+#endif
 	}
 
 	void Shutdown()
@@ -1173,7 +1191,8 @@ public:
 		tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s", __FUNCTION__ );
 
 		m_bQuit = true;
-		ThreadJoin( m_HelperThread );
+		if ( m_HelperThread )
+			ThreadJoin( m_HelperThread );
 	}
 
 	void ThreadMain_Update()

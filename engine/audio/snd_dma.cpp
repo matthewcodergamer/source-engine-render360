@@ -4313,6 +4313,16 @@ void RemapPlayerOrMusicVols(  channel_t *ch, int volumes[CCHANVOLUMES/2], bool f
 
 static int s_nSoundGuid = 0;
 
+#ifdef __EMSCRIPTEN__
+// Newest sound that S_Update has given its volume and position. S_TopUp must
+// not start a newer one: it would begin almost silent, or be dropped as silent.
+static int s_nUpdatedGuid = 0;
+bool S_IsAwaitingUpdate( channel_t *pChannel )
+{
+	return pChannel->guid > s_nUpdatedGuid;
+}
+#endif
+
 void SND_ActivateChannel( channel_t *pChannel )
 {
 	Q_memset( pChannel, 0, sizeof(*pChannel) );
@@ -6322,7 +6332,14 @@ void S_Update( const AudioState_t *pAudioState )
 	// mix some sound
 	// try to stay at least one frame + mixahead ahead in the mix.
 	g_EstFrameTime = (g_EstFrameTime * 0.9f) + (g_pSoundServices->GetHostFrametime() * 0.1f);
+#ifdef __EMSCRIPTEN__
+	s_nUpdatedGuid = s_nSoundGuid;
+	// S_TopUp mixes during and between frames, so the frame time need not be
+	// covered here; adding it only delays every sound on a slow device.
+	S_Update_( snd_mixahead.GetFloat() );
+#else
 	S_Update_( g_EstFrameTime + snd_mixahead.GetFloat() );
+#endif
 }
 
 CON_COMMAND( snd_dumpclientsounds, "Dump sounds to VXConsole" )
@@ -6491,6 +6508,76 @@ void S_ExtraUpdate( void )
 	// Shouldn't have to do any work here if your framerate hasn't dropped
 	S_Update_( snd_mixahead.GetFloat() );
 }
+
+#ifdef __EMSCRIPTEN__
+// Top up the ring between frames and inside long ones. Mixing happens on the
+// engine thread, once per frame, so a frame longer than the mix-ahead used to
+// be heard as a hole in every playing sound.
+//
+// Inside a frame the renderer calls this between draw calls. After it, the
+// browser can hold the engine thread for hundreds of milliseconds while it
+// shows the picture, so a small helper thread calls it then. The helper only
+// ever mixes while the engine is parked between two frames (s_bEngineIdle,
+// under s_IdleMutex), so sound code still never runs beside engine code.
+void S_TopUp( void )
+{
+	if ( !snd_initialized || !g_AudioDevice || !g_AudioDevice->IsActive() )
+		return;
+
+	// Same conditions as S_ExtraUpdate
+	if ( s_bOnLoadScreen || snd_noextraupdate.GetInt() || cl_movieinfo.IsRecording() || IsReplayRendering() )
+		return;
+
+	if ( (listener_origin  == vec3_origin) && 
+		(listener_forward == vec3_origin) &&
+		(listener_right	  == vec3_origin) &&
+		(listener_up	  == vec3_origin) )
+		return;
+
+	double tNow = Plat_FloatTime();
+	if ( tNow - g_LastMixTime < 0.02 )
+		return;
+
+	g_LastMixTime = tNow;
+	S_Update_( snd_mixahead.GetFloat() );
+}
+
+// From the renderer, so only while a map is running: during a load the world
+// and sound tables are being replaced.
+void S_IdleUpdate( void )
+{
+	if ( cl.IsActive() )
+		S_TopUp();
+}
+
+static CThreadMutex s_IdleMutex;
+static bool s_bEngineIdle = false;
+
+// Called by the main loop around every frame. Waits for a mix in progress.
+void S_SetEngineIdle( bool bIdle )
+{
+	AUTO_LOCK( s_IdleMutex );
+	s_bEngineIdle = bIdle;
+}
+
+static void S_IdleMixThread( void )
+{
+	while ( true )
+	{
+		ThreadSleep( 10 );
+		AUTO_LOCK( s_IdleMutex );
+		if ( s_bEngineIdle )
+			S_TopUp();
+	}
+}
+
+void S_StartIdleMixThread( void )
+{
+	static ThreadHandle_t s_hThread = NULL;
+	if ( !s_hThread )
+		s_hThread = ThreadExecuteSolo( "SndIdleMix", S_IdleMixThread );
+}
+#endif
 
 extern void DEBUG_StartSoundMeasure(int type, int samplecount );
 extern void DEBUG_StopSoundMeasure(int type, int samplecount );

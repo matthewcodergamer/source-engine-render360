@@ -238,6 +238,21 @@ static FORCEINLINE void TestTimeSystem( void )
 
 #endif // USE_RDTSC_FOR_FLOATTIME
 
+#ifdef __EMSCRIPTEN__
+static PlatIdleCallback_t s_pfnIdleCallback = NULL;
+
+void Plat_SetIdleCallback( PlatIdleCallback_t pfnCallback )
+{
+	s_pfnIdleCallback = pfnCallback;
+}
+
+void Plat_RunIdleCallback()
+{
+	if ( s_pfnIdleCallback )
+		s_pfnIdleCallback();
+}
+#endif
+
 double Plat_FloatTime()
 {
 	if ( g_bBenchmarkMode )

@@ -281,6 +281,10 @@ public:
 	float					m_fakeSRGBEnableValue;			// shadow to avoid redundant sets of the m_locFragmentFakeSRGBEnable uniform
 		// init it to -1.0 at link or relink, so it will trip on any legit incoming value (0.0 or 1.0)
 
+	GLint					m_locSRGBRead[ GLM_SAMPLER_COUNT ];			// "flSRGBRead0"... - web only, see D3DToGL_OptionSRGBReadFromRT
+	float					m_flSRGBRead[ GLM_SAMPLER_COUNT ];			// shadow of the above
+	bool					m_bHasSRGBRead;
+
 	GLint					m_locSamplers[ GLM_SAMPLER_COUNT ];			// "sampler0 ... sampler1..."
 
 	// other stuff

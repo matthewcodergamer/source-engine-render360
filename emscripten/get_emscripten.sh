@@ -93,6 +93,32 @@ path.write_text(text)
 print('Render360: hardened cross-thread HTML5 callbacks for mobile Safari')
 PY
 
+# Chrome refuses to instantiate a module larger than 8 MB synchronously on the
+# page thread ("WebAssembly.Instance is disallowed on the main thread"), even
+# when the module is already compiled. libclient.so and libserver.so are larger,
+# so desktop Chrome aborted while loading the client. The code is already in an
+# async function, so instantiate asynchronously; Safari behaves the same.
+DYLINK_JS=emsdk/upstream/emscripten/src/lib/libdylink.js
+python3 - "$DYLINK_JS" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+old = """          if (binary instanceof WebAssembly.Module) {
+            instance = new WebAssembly.Instance(binary, info);
+          } else {"""
+new = """          if (binary instanceof WebAssembly.Module) {
+            // Render360: async, because Chrome limits sync instantiation to 8 MB.
+            instance = await WebAssembly.instantiate(binary, info);
+          } else {"""
+if new not in text:
+    if old not in text:
+        raise SystemExit('Render360: Emscripten async module instantiation moved')
+    path.write_text(text.replace(old, new, 1))
+    print('Render360: large side modules instantiate asynchronously')
+PY
+
 # The browser build does not have a native executable path for launcher.cpp to
 # discover with GetModuleFileName(). Make Source's root deterministic and add
 # narrow startup checkpoints around the exact Create/PreInit/engine Run path.

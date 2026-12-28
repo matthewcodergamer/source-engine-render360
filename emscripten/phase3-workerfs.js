@@ -293,6 +293,32 @@
     Module.render360DirectVPKRequested = true
     safePhase('phase3-await-prerun')
 
+    // File access for threads that were not given the File objects; see
+    // launcher_main/render360_browser_files.cpp (AskPage, PageRequest).
+    let retailFiles = null
+    Module.render360FileRequest = async (path, offset, dest, length, request) => {
+      let result = -1, bytes = null
+      try {
+        const key = path.replace(/\\/g, '/').replace(/\/(\.?\/)+/g, '/').replace(/^(\.?\/)+/, '').toLowerCase()
+        const file = retailFiles?.get(key)
+        if(file && length) {
+          bytes = new Uint8Array(await file.slice(offset, offset + length).arrayBuffer())
+          result = bytes.length
+        } else if(file) result = file.size
+      } catch(error) {
+        safePrintErr(`[Render360 Phase 3] page read failed: ${path}: ${error?.message || error}`)
+      }
+      const state = request >> 2
+      if(Atomics.compareExchange(HEAPU32, state, 0, 1) !== 0) {
+        _free(request)   // the caller gave up; its buffer may be gone
+        return
+      }
+      if(bytes) HEAPU8.set(bytes, dest)
+      HEAPF64[(request + 8) >> 3] = result
+      Atomics.store(HEAPU32, state, 2)
+      Atomics.notify(HEAP32, state)
+    }
+
     const token = `launch-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
     let descriptors = null
     let dependencyHeld = false
@@ -365,6 +391,11 @@
         return
       }
       descriptors = data.files
+      retailFiles = new Map()
+      for(const { path, file } of descriptors) {
+        const key = normalizeRetailPath(path)
+        if(key && file instanceof Blob) retailFiles.set(key.toLowerCase(), file)
+      }
       const stats = retailDescriptorStats(descriptors)
       if(!stats.background1) {
         failHandoff('portal/maps/background1.bsp was not retained by the staging page')

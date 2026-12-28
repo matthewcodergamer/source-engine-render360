@@ -523,6 +523,12 @@ InitReturnVal_t CSDLMgr::Init()
 
 	if (!SDL_WasInit(SDL_INIT_VIDEO))
 	{
+#ifdef __EMSCRIPTEN__
+		// Touches reach the game through the finger events (inputsystem/touch_sdl.cpp).
+		// SDL would also turn each one into a left click, so every look drag
+		// fired the blue portal. The Android launcher sets the same hint.
+		SDL_SetHint( SDL_HINT_TOUCH_MOUSE_EVENTS, "0" );
+#endif
 		if (SDL_Init(SDL_INIT_VIDEO) == -1)
 			Error( "SDL_Init(SDL_INIT_VIDEO) failed: %s", SDL_GetError() );
 
@@ -1195,6 +1201,30 @@ void CSDLMgr::OnFrameRendered()
 
 			bRelativeMouseMode = SDL_FALSE;
 		}
+
+#ifdef __EMSCRIPTEN__
+		// The engine asks for this every frame, and every call below blocks on
+		// the browser's main thread. Only act when the state changes, plus twice
+		// a second so a lock the browser dropped (Esc, alt-tab) is asked for again.
+		static int s_nLastMouseState = -1;
+		static double s_flNextMouseRefresh = 0.0;
+		const int nMouseState = ( bWindowGrab ? 1 : 0 ) | ( bRelativeMouseMode ? 2 : 0 ) | ( m_bCursorVisible ? 4 : 0 );
+		const double flNow = Plat_FloatTime();
+		if ( nMouseState == s_nLastMouseState && flNow < s_flNextMouseRefresh )
+		{
+			m_bSetMouseVisibleCalled = false;
+			return;
+		}
+		if ( s_nLastMouseState < 0 || ( ( nMouseState ^ s_nLastMouseState ) & 4 ) )
+		{
+			// Tell the on-screen controller whether a menu is up.
+			MAIN_THREAD_ASYNC_EM_ASM({
+				if (window.render360ControllerMenu) window.render360ControllerMenu(!!$0);
+			}, m_bCursorVisible ? 1 : 0 );
+		}
+		s_nLastMouseState = nMouseState;
+		s_flNextMouseRefresh = flNow + 0.5;
+#endif
 
 		SDL_SetWindowGrab( m_Window, bWindowGrab );
 		SDL_SetRelativeMouseMode( bRelativeMouseMode );
