@@ -318,6 +318,8 @@ Module['arguments'].push(
 	// logging. -threads 1 makes CMaterialSystem::AllowThreading refuse queued
 	// rendering and leaves the global job pool with no worker threads.
 	'-threads', '1',
+	// No thread for delaying outgoing network packets: single player has none.
+	'-NoQueuedPacketThread',
 	'+mat_queue_mode', '0',
 	// Never open the developer console on its own.
 	'-hideconsole',
