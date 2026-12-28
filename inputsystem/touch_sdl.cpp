@@ -127,12 +127,15 @@ void CInputSystem::FingerEvent(int eventType, int fingerId, float x, float y, fl
 	if( fingerId < 0 || fingerId >= TOUCH_FINGER_MAX_COUNT )
 		return;
 
-	if( eventType == IE_FingerUp )
+	// Start clean when a finger lands, not when it lifts: the game reads the
+	// movement once per frame, so clearing here on lift threw away the end of
+	// every swipe, and all of a quick flick when frames are slow.
+	if( eventType == IE_FingerDown )
 	{
 		m_touchAccumX[fingerId] = 0.f;
 		m_touchAccumY[fingerId] = 0.f;
 	}
-	else
+	else if( eventType == IE_FingerMotion )
 	{
 		m_touchAccumX[fingerId] += dx;
 		m_touchAccumY[fingerId] += dy;

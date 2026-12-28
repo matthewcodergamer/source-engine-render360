@@ -12,6 +12,27 @@
   try { touch = navigator.maxTouchPoints > 0 && matchMedia('(pointer: coarse)').matches; } catch (_) {}
   if (!touch) return;
 
+  // While the mouse is captured, browsers report every touch at the spot where
+  // the mouse was, so the stick would only ever push one way. The engine asks
+  // for capture where it is offered (appframework/sdlmgr.cpp); a touch screen
+  // never needs it.
+  try {
+    Element.prototype.requestPointerLock = undefined;
+    Element.prototype.webkitRequestPointerLock = undefined;
+  } catch (_) {}
+
+  // The engine treats every changed touch it is told about as camera look. Give
+  // it only the fingers that are on the picture, never one that is on a control.
+  for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) {
+    document.addEventListener(type, (event) => {
+      if (!event.target || event.target.id !== 'canvas') return;
+      const own = Array.from(event.changedTouches).filter((t) => t.target === event.target);
+      if (own.length !== event.changedTouches.length) {
+        Object.defineProperty(event, 'changedTouches', { value: own });
+      }
+    }, { capture: true, passive: true });
+  }
+
   const KEYS = {
     W: { key: 'w', code: 'KeyW', keyCode: 87 },
     A: { key: 'a', code: 'KeyA', keyCode: 65 },
@@ -20,7 +41,6 @@
     E: { key: 'e', code: 'KeyE', keyCode: 69 },
     SPACE: { key: ' ', code: 'Space', keyCode: 32 },
     CTRL: { key: 'Control', code: 'ControlLeft', keyCode: 17, location: 1 },
-    SHIFT: { key: 'Shift', code: 'ShiftLeft', keyCode: 16, location: 1 },
     ESC: { key: 'Escape', code: 'Escape', keyCode: 27 },
     ENTER: { key: 'Enter', code: 'Enter', keyCode: 13 },
     TAB: { key: 'Tab', code: 'Tab', keyCode: 9 },
@@ -44,15 +64,17 @@
   // Portal's default bindings. Geometry is measured one-to-one from the
   // reference pad (iPhone 11 landscape, 896x350 CSS px below Safari's bar):
   // x/y are the top-left corner as fractions of the page, w/h in CSS px.
+  // LB repeats the blue portal for the right hand, so it can be fired while
+  // walking; a sticky key stays down until the next tap.
   const BUTTONS = [
     { id: 'pause', label: 'Pause', sub: 'Menu', key: 'ESC', tint: 'amber', menuToggle: true, x: .1094, y: .111, w: 92, h: 40 },
     { id: 'back', label: 'Back', sub: 'Quick save', key: 'F6', tint: 'gray', x: .4068, y: .111, w: 61, h: 40 },
     { id: 'start', label: 'Start', sub: 'Quick load', key: 'F9', tint: 'gray', x: .4955, y: .111, w: 65, h: 40 },
-    { id: 'lb', label: 'LB', sub: 'Walk', key: 'SHIFT', tint: 'navy', x: .6362, y: .120, w: 64, h: 40 },
+    { id: 'lb', label: 'LB', sub: 'Blue portal', mouse: 0, tint: 'navy', x: .6362, y: .120, w: 64, h: 40 },
     { id: 'rb', label: 'RB', sub: 'Use', key: 'E', tint: 'navy', x: .7243, y: .120, w: 65, h: 40 },
     { id: 'lt', label: 'LT', sub: 'Blue portal', mouse: 0, tint: 'green', x: .1546, y: .419, w: 92, h: 39 },
     { id: 'rt', label: 'RT', sub: 'Orange portal', mouse: 2, tint: 'red', x: .8058, y: .419, w: 92, h: 39 },
-    { id: 'y', label: 'Y', sub: 'Walk', key: 'SHIFT', tint: 'amber', face: true, x: .7210, y: .473, w: 50, h: 41 },
+    { id: 'y', label: 'Y', sub: 'Stay crouched', key: 'CTRL', sticky: true, tint: 'amber', face: true, x: .7210, y: .473, w: 50, h: 41 },
     { id: 'x', label: 'X', sub: 'Use', key: 'E', tint: 'navy', face: true, x: .6680, y: .570, w: 50, h: 41 },
     { id: 'b', label: 'B', sub: 'Crouch', key: 'CTRL', tint: 'red', face: true, x: .7734, y: .570, w: 50, h: 41 },
     { id: 'a', label: 'A', sub: 'Jump', key: 'SPACE', tint: 'green', face: true, x: .7199, y: .670, w: 50, h: 41 },
@@ -81,6 +103,7 @@
     #r360c button.r360c-face { border-radius: 999px; }
     /* Menus: only what drives them, clear of the menu text on the left. */
     #r360c[data-mode="menu"] button:not([data-id="pause"]):not([data-id="a"]):not([data-id="b"]) { display: none; }
+    #r360c button.r360c-on-hold { background: rgba(var(--bd), .95); border-color: #fff; }
     #r360c button.r360c-down { transform: scale(.94); background: rgba(var(--bd), .7); border-color: rgba(255,255,255,.55); }
     .r360c-gray  { --bg: 27,28,32;  --bd: 60,62,68; }
     .r360c-amber { --bg: 52,40,22;  --bd: 120,94,48; }
@@ -96,6 +119,18 @@
       border: 1px solid rgba(233,234,238,.45); opacity: 0; transition: opacity .1s; pointer-events: none; }
     #r360c-stick.r360c-active #r360c-knob { opacity: 1; }
     #r360c-stick.r360c-active .r360c-label { opacity: 0; }
+    /* "Move buttons": the controls are dragged instead of pressed. */
+    #r360c-edit { display: none; position: absolute; inset: 0; pointer-events: auto; touch-action: none;
+      background: rgba(0,0,0,.45); }
+    #r360c.r360c-editing { opacity: 1; }
+    #r360c.r360c-editing #r360c-edit { display: block; }
+    #r360c.r360c-editing button[data-id], #r360c.r360c-editing #r360c-stick { border: 1.5px dashed rgba(255,255,255,.75); }
+    #r360c-bar { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); text-align: center;
+      font-size: 14px; }
+    #r360c-bar p { margin: 0 0 12px; }
+    #r360c #r360c-bar button { position: static; display: inline-block; margin: 0 5px; padding: 11px 18px; font-size: 15px;
+      background: rgba(255,255,255,.18); border: 0; color: #f5f5f7; }
+    #r360c #r360c-bar button:last-child { background: #f5f5f7; color: #000; }
   `;
 
   // ------------------------------------------------------------------ input
@@ -144,7 +179,24 @@
     canvas.dispatchEvent(new MouseEvent(type, init));
   }
 
+  let sticky = null;      // { name, button } while a sticky key is down
+
+  function toggleSticky(name, button) {
+    const down = sticky;
+    dropSticky();
+    if (down) { release(down.name); return; }
+    sticky = { name, button };
+    button.classList.add('r360c-on-hold');
+    press(name);
+  }
+
+  function dropSticky() {
+    if (sticky) sticky.button.classList.remove('r360c-on-hold');
+    sticky = null;
+  }
+
   function releaseAll() {
+    dropSticky();
     for (const name of Array.from(held.keys())) {
       held.set(name, 1);
       release(name);
@@ -158,6 +210,64 @@
   style.textContent = css;
   document.head.appendChild(style);
 
+  // ------------------------------------------------------------------ arrange
+  // Where the player dragged each control: its centre as fractions of the page.
+  const PLACES_KEY = 'render360PadPlaces';
+  let places = {};
+  try { places = JSON.parse(localStorage.getItem(PLACES_KEY)) || {}; } catch (_) {}
+  let editing = false;
+
+  function savePlaces() {
+    try { localStorage.setItem(PLACES_KEY, JSON.stringify(places)); } catch (_) {}
+  }
+
+  function makeMovable(el, id) {
+    let pointer = null, dx = 0, dy = 0;
+    el.addEventListener('pointerdown', (event) => {
+      if (!editing || pointer !== null) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      pointer = event.pointerId;
+      try { el.setPointerCapture(pointer); } catch (_) {}
+      const rect = el.getBoundingClientRect();
+      dx = rect.left + rect.width / 2 - event.clientX;
+      dy = rect.top + rect.height / 2 - event.clientY;
+    });
+    el.addEventListener('pointermove', (event) => {
+      if (event.pointerId !== pointer) return;
+      event.stopImmediatePropagation();
+      const page = pageSize();
+      places[id] = [(event.clientX + dx) / page.W, (event.clientY + dy) / page.H];
+      layout();
+    });
+    const drop = (event) => {
+      if (event.pointerId !== pointer) return;
+      event.stopImmediatePropagation();
+      pointer = null;
+      savePlaces();
+    };
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) el.addEventListener(type, drop);
+  }
+
+  const editor = document.createElement('div');
+  editor.id = 'r360c-edit';
+  editor.innerHTML = '<div id="r360c-bar"><p>Drag the controls where you want them</p>' +
+    '<button type="button">Reset</button><button type="button">Done</button></div>';
+  root.appendChild(editor);
+
+  function setEditing(on) {
+    editing = on;
+    root.classList.toggle('r360c-editing', on);
+    releaseAll();
+    menuStep(null);
+    if (on) { wanted = true; apply(); }
+    showMode();
+  }
+  const [resetButton, doneButton] = editor.querySelectorAll('button');
+  resetButton.addEventListener('click', () => { places = {}; savePlaces(); layout(); });
+  doneButton.addEventListener('click', () => setEditing(false));
+  window.render360ArrangeController = () => setEditing(true);
+
   const elements = {};
   for (const spec of BUTTONS) {
     const button = document.createElement('button');
@@ -168,6 +278,7 @@
     button.setAttribute('aria-label', `${spec.label}: ${spec.sub}`);
     root.appendChild(button);
     elements[spec.id] = button;
+    makeMovable(button, spec.id);
 
     let pointer = null;
     const down = (event) => {
@@ -195,6 +306,10 @@
         }
         return;
       }
+      if (spec.sticky) {
+        toggleSticky(spec.key, button);
+        return;
+      }
       if (spec.key) {
         press(spec.key);
       } else if (spec.mouse !== undefined) {
@@ -219,15 +334,19 @@
     button.addEventListener('contextmenu', (e) => e.preventDefault());
   }
 
-  // Move stick: 8-way WASD with a dead zone.
+  // Move stick: 8-way WASD with a dead zone. Straight directions get slightly
+  // more room than diagonals, so pushing forward does not drift sideways.
   const stick = document.createElement('div');
   stick.id = 'r360c-stick';
   stick.innerHTML = '<i class="r360c-arrow r360c-up"></i><i class="r360c-arrow r360c-down"></i>' +
     '<i class="r360c-arrow r360c-left"></i><i class="r360c-arrow r360c-right"></i>' +
     '<span class="r360c-label">Move</span><div id="r360c-knob"></div>';
   root.appendChild(stick);
+  makeMovable(stick, 'stick');
   const knob = stick.querySelector('#r360c-knob');
   let stickPointer = null;
+  let stickMode = null;   // the mode the stick was grabbed in
+  let stickAt = null;     // where the finger is now
   const stickKeys = new Set();
 
   // Menu mode: one arrow press per direction change, then auto-repeat while
@@ -261,6 +380,10 @@
   }
 
   function moveStick(event) {
+    stickAt = { clientX: event.clientX, clientY: event.clientY };
+    // A menu opened under a held stick (pause, level load). It moves the pad to
+    // the other corner, so wait until the game is back and carry on from there.
+    if (mode !== stickMode) return;
     const rect = stick.getBoundingClientRect();
     const knobSize = knob.offsetWidth || 40;
     const maxX = Math.max(10, rect.width / 2 - knobSize / 2 - 4);
@@ -272,11 +395,12 @@
     if (length > 1) { nx /= length; ny /= length; }
     knob.style.transform = `translate(${nx * maxX}px, ${ny * maxY}px)`;
     const next = new Set();
-    const dead = 0.32;
-    if (ny < -dead) next.add('W');
-    if (ny > dead) next.add('S');
-    if (nx < -dead) next.add('A');
-    if (nx > dead) next.add('D');
+    const ax = Math.abs(nx), ay = Math.abs(ny);
+    if (Math.hypot(nx, ny) > 0.3) {
+      const diagonal = 0.47;   // tan(25 degrees)
+      if (ay > ax * diagonal) next.add(ny < 0 ? 'W' : 'S');
+      if (ax > ay * diagonal) next.add(nx < 0 ? 'A' : 'D');
+    }
     setStickKeys(next);
   }
 
@@ -284,6 +408,7 @@
     event.preventDefault();
     if (stickPointer !== null) return;
     stickPointer = event.pointerId;
+    stickMode = mode;
     try { stick.setPointerCapture(stickPointer); } catch (_) {}
     stick.classList.add('r360c-active');
     moveStick(event);
@@ -336,10 +461,13 @@
   //   right thumb Y/X/B/A diamond level with the pad, RT just above it
   // Sizes and shapes come from the reference pad; positions are anchored to
   // the edges and safe area so spacing stays natural on any screen.
-  function layout() {
+  function pageSize() {
     const vv = window.visualViewport;
-    const W = vv ? vv.width : window.innerWidth;
-    const H = vv ? vv.height : window.innerHeight;
+    return { W: vv ? vv.width : window.innerWidth, H: vv ? vv.height : window.innerHeight };
+  }
+
+  function layout() {
+    const { W, H } = pageSize();
     const k = Math.max(0.75, Math.min(1.35, Math.min(W / REF_W, H / REF_H)));
     const inset = safeInsets();
     const side = Math.max(inset.l, inset.r);          // the notch can be on either side
@@ -349,7 +477,13 @@
     root.style.fontSize = `${9 * k}px`;
 
     const spec = Object.fromEntries(BUTTONS.map((b) => [b.id, b]));
+    const menu = mode === 'menu' && !editing;
     const put = (el, w, h, left, topY) => {
+      const place = !menu && places[el.dataset.id || 'stick'];
+      if (place) {
+        left = Math.max(0, Math.min(W - w, place[0] * W - w / 2));
+        topY = Math.max(0, Math.min(H - h, place[1] * H - h / 2));
+      }
       el.style.width = `${w}px`;
       el.style.height = `${h}px`;
       el.style.left = `${Math.round(left)}px`;
@@ -383,7 +517,7 @@
     put(elements.b, fw, fh, cx + dx - fw / 2, cy - fh / 2);
     [w, h] = dims('rt'); put(elements.rt, w, h, cx - w / 2, cy - dy - fh / 2 - 12 * k - h);
 
-    if (mode === 'menu') {
+    if (menu) {
       // Select pad in the right corner with B and A above it, so the menu
       // text (bottom left) and dialogs (centre) stay readable and tappable.
       const left = W - M - sw;
@@ -424,9 +558,14 @@
     menuStep(null);
     for (const name of Array.from(stickKeys)) { stickKeys.delete(name); }
     mode = next;
-    root.dataset.mode = mode;
-    const label = stick.querySelector('.r360c-label');
-    if (label) label.textContent = mode === 'menu' ? 'Select' : 'Move';
+    showMode();
+    if (stickPointer !== null && stickAt) moveStick(stickAt);
+  }
+
+  function showMode() {
+    const shown = editing ? 'game' : mode;
+    root.dataset.mode = shown;
+    stick.querySelector('.r360c-label').textContent = shown === 'menu' ? 'Select' : 'Move';
     layout();
   }
 
@@ -473,7 +612,7 @@
     clearTimeout(idleTimer);
     idleTimer = setTimeout(() => {
       // Never fade while a control is held.
-      if (stickPointer !== null || held.size) { wake(); return; }
+      if (stickPointer !== null || held.size > (sticky ? 1 : 0) || editing) { wake(); return; }
       root.classList.add('r360c-idle');
     }, IDLE_MS);
   }
@@ -487,15 +626,12 @@
   document.addEventListener('touchend', (event) => {
     const target = event.target;
     if (!event.cancelable || !target) return;
-    if (target.id === 'canvas' || root.contains(target)) event.preventDefault();
+    if (target.id === 'canvas' || (root.contains(target) && !editor.contains(target))) event.preventDefault();
   }, { capture: true, passive: false });
 
   function mount() {
-    root.dataset.mode = mode;
-    const label = stick.querySelector('.r360c-label');
-    if (label) label.textContent = mode === 'menu' ? 'Select' : 'Move';
     document.body.appendChild(root);
-    layout();
+    showMode();
     apply();
     wake();
   }

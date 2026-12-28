@@ -326,9 +326,10 @@ Module['arguments'].push(
 	'+snd_mute_losefocus', '0',
 	// Full scale is harsh on a phone speaker; still adjustable in Options.
 	'+volume', '0.7',
-	// Paint further ahead than the desktop 0.1 s: phone frames are slower,
-	// and the ring holds 0.37 s.
-	'+snd_mixahead', '0.25',
+	// The desktop value. The ring is topped up between frames too (S_TopUp),
+	// and the audio device adds more only where it runs dry, so sounds follow
+	// the button press closely even when frames are slow.
+	'+snd_mixahead', '0.1',
 	// Clear the colour buffer at the start of every view, so nothing from an
 	// earlier frame can survive into the next one (the in-game trails).
 	'+gl_clear', '1'
@@ -403,6 +404,17 @@ if(render360IsWindow) {
 		Module.render360GameSize = { width, height }
 		Module['arguments'].push('-w', String(width), '-h', String(height))
 		try { globalThis.render360Layout?.() } catch(_) {}
+		if(phone) {
+			// Camera turn per CSS pixel of swipe, the same on every screen. The
+			// engine's defaults are per screen width and height, which made up/down
+			// 60% faster than left/right. touch_sensitivity is 3 by default.
+			let look = 'normal'
+			try { look = localStorage.getItem('render360Look') || look } catch(_) {}
+			Module.render360Look = look
+			const degrees = { slow: 0.22, normal: 0.36, fast: 0.55 }[look] || 0.36
+			Module['arguments'].push('+touch_yaw', (degrees * longSide / 3).toFixed(1),
+				'+touch_pitch', (degrees * 0.8 * shortSide / 3).toFixed(1))
+		}
 	}
 }
 
@@ -1018,6 +1030,10 @@ if(render360IsWindow) {
 				this.i32 = new Int32Array(d.sab);
 				this.frac = 0;
 				this.abs = 0;
+				this.l = this.r = 0;      // last output, for fades
+				this.gain = 1;
+				this.gap = 0;             // frames of silence in this gap
+				this.drops = this.lost = this.told = 0;
 			};
 		}
 		process(inputs, outputs) {
@@ -1044,18 +1060,45 @@ if(render360IsWindow) {
 				const next = frame + 1 === frames ? 0 : frame + 1;
 				const a = base + frame * 2, b = base + next * 2;
 				const l0 = this.i16[a], r0 = this.i16[a + 1];
-				L[i] = (l0 + (this.i16[b] - l0) * frac) / 32768;
-				if (R !== L) R[i] = (r0 + (this.i16[b + 1] - r0) * frac) / 32768;
+				if (this.gap) this.resume(c);
+				if (this.gain < 1) this.gain = Math.min(1, this.gain + 1 / 256);
+				this.l = (l0 + (this.i16[b] - l0) * frac) / 32768 * this.gain;
+				this.r = (r0 + (this.i16[b + 1] - r0) * frac) / 32768 * this.gain;
+				L[i] = this.l;
+				if (R !== L) R[i] = this.r;
 				frac += step;
 				const whole = frac | 0;
 				frac -= whole;
 				frame = (frame + whole) % frames;
 				this.abs += whole;
 			}
-			for (; i < L.length; i++) { L[i] = 0; if (R !== L) R[i] = 0; }
+			// Out of data: fade the last sample to silence instead of a click.
+			for (; i < L.length; i++) {
+				this.gap++;
+				L[i] = this.l *= 0.97;
+				this.r *= 0.97;
+				if (R !== L) R[i] = this.r;
+			}
 			this.frac = frac;
 			Atomics.store(this.i32, c.readIdx, frame << 2);
+			if (this.drops !== this.told && currentTime > (this.next || 0)) {
+				this.next = currentTime + 10;
+				this.told = this.drops;
+				this.port.postMessage({ drops: this.drops, ms: Math.round(this.lost / sampleRate * 1000) });
+			}
 			return true;
+		}
+		// Data is back. A gap longer than the whole ring is a load, which mixing
+		// further ahead could not have covered. Report the others to the mixer,
+		// which then keeps more sound ready.
+		resume(c) {
+			if (this.gap < (c.bytes >> 2) && c.dropIdx >= 0) {
+				Atomics.add(this.i32, c.dropIdx, 1);
+				this.drops++;
+				this.lost += this.gap;
+			}
+			this.gap = 0;
+			this.gain = 0;
 		}
 	}
 	registerProcessor('render360-ring', Render360Ring);
@@ -1077,11 +1120,11 @@ if(render360IsWindow) {
 		else resumeAudio()
 	})
 
-	Module.render360AudioStart = (buf, bytes, readPosPtr, pausePtr, rate, paintedPtr) => {
+	Module.render360AudioStart = (buf, bytes, readPosPtr, pausePtr, rate, paintedPtr, dropPtr) => {
 		try { if(navigator.audioSession) navigator.audioSession.type = 'playback' } catch(_) {}
 		const sab = (typeof wasmMemory !== 'undefined' && wasmMemory) ? wasmMemory.buffer : HEAP8.buffer
 		const config = { sab, buf, bytes, readIdx: readPosPtr >> 2, pauseIdx: pausePtr >> 2, rate,
-			paintedIdx: paintedPtr ? paintedPtr >> 2 : -1 }
+			paintedIdx: paintedPtr ? paintedPtr >> 2 : -1, dropIdx: dropPtr ? dropPtr >> 2 : -1 }
 		const AC = window.AudioContext || window.webkitAudioContext
 		if(!AC) { Module.printErr?.('[Render360 audio] Web Audio unavailable'); return }
 		let ctx
@@ -1094,6 +1137,7 @@ if(render360IsWindow) {
 				URL.revokeObjectURL(url)
 				if(audio?.ctx !== ctx) return
 				const node = new AudioWorkletNode(ctx, 'render360-ring', { numberOfInputs: 0, outputChannelCount: [2] })
+				node.port.onmessage = ({ data }) => Module.print?.(`[Render360 audio] ${data.drops} short dropouts so far (${data.ms} ms)`)
 				node.port.postMessage(config)
 				node.connect(ctx.destination)
 				audio.node = node
