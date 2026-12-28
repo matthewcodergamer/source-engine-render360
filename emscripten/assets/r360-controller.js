@@ -61,25 +61,26 @@
     lb: 'LEFT', rb: 'RIGHT', lt: null, rt: null };
   let mode = 'menu';
 
-  // Portal's default bindings. Geometry is measured one-to-one from the
-  // reference pad (iPhone 11 landscape, 896x350 CSS px below Safari's bar):
+  // Portal's default bindings. Positions are measured from the reference pad
+  // (iPhone 11 landscape, 896x350 CSS px below Safari's bar), colours and round
+  // face buttons and stick are Xenia's (touch_layout_library_ios.mm):
   // x/y are the top-left corner as fractions of the page, w/h in CSS px.
   // LB repeats the blue portal for the right hand, so it can be fired while
   // walking; a sticky key stays down until the next tap.
   const BUTTONS = [
     { id: 'pause', label: 'Pause', sub: 'Menu', key: 'ESC', tint: 'amber', menuToggle: true, x: .1094, y: .111, w: 92, h: 40 },
-    { id: 'back', label: 'Back', sub: 'Quick save', key: 'F6', tint: 'gray', x: .4068, y: .111, w: 61, h: 40 },
-    { id: 'start', label: 'Start', sub: 'Quick load', key: 'F9', tint: 'gray', x: .4955, y: .111, w: 65, h: 40 },
-    { id: 'lb', label: 'LB', sub: 'Blue portal', mouse: 0, tint: 'navy', x: .6362, y: .120, w: 64, h: 40 },
-    { id: 'rb', label: 'RB', sub: 'Use', key: 'E', tint: 'navy', x: .7243, y: .120, w: 65, h: 40 },
-    { id: 'lt', label: 'LT', sub: 'Blue portal', mouse: 0, tint: 'green', x: .1546, y: .419, w: 92, h: 39 },
-    { id: 'rt', label: 'RT', sub: 'Orange portal', mouse: 2, tint: 'red', x: .8058, y: .419, w: 92, h: 39 },
-    { id: 'y', label: 'Y', sub: 'Stay crouched', key: 'CTRL', sticky: true, tint: 'amber', face: true, x: .7210, y: .473, w: 50, h: 41 },
-    { id: 'x', label: 'X', sub: 'Use', key: 'E', tint: 'navy', face: true, x: .6680, y: .570, w: 50, h: 41 },
-    { id: 'b', label: 'B', sub: 'Crouch', key: 'CTRL', tint: 'red', face: true, x: .7734, y: .570, w: 50, h: 41 },
-    { id: 'a', label: 'A', sub: 'Jump', key: 'SPACE', tint: 'green', face: true, x: .7199, y: .670, w: 50, h: 41 },
+    { id: 'back', label: 'Back', sub: 'Quick save', key: 'F6', tint: 'slate', x: .4068, y: .111, w: 61, h: 40 },
+    { id: 'start', label: 'Start', sub: 'Quick load', key: 'F9', tint: 'slate', x: .4955, y: .111, w: 65, h: 40 },
+    { id: 'lb', label: 'LB', sub: 'Blue portal', mouse: 0, tint: 'sky', x: .6362, y: .120, w: 64, h: 40 },
+    { id: 'rb', label: 'RB', sub: 'Use', key: 'E', tint: 'sky', x: .7243, y: .120, w: 65, h: 40 },
+    { id: 'lt', label: 'LT', sub: 'Blue portal', mouse: 0, tint: 'mint', x: .1546, y: .419, w: 92, h: 39 },
+    { id: 'rt', label: 'RT', sub: 'Orange portal', mouse: 2, tint: 'coral', x: .8058, y: .419, w: 92, h: 39 },
+    { id: 'y', label: 'Y', sub: 'Stay crouched', key: 'CTRL', sticky: true, tint: 'amber', face: true, x: .7210, y: .473, w: 48, h: 48 },
+    { id: 'x', label: 'X', sub: 'Use', key: 'E', tint: 'sky', face: true, x: .6680, y: .570, w: 48, h: 48 },
+    { id: 'b', label: 'B', sub: 'Crouch', key: 'CTRL', tint: 'rose', face: true, x: .7734, y: .570, w: 48, h: 48 },
+    { id: 'a', label: 'A', sub: 'Jump', key: 'SPACE', tint: 'mint', face: true, x: .7199, y: .670, w: 48, h: 48 },
   ];
-  const STICK = { x: .1211, y: .551, w: 145, h: 110 };
+  const STICK = { x: .1211, y: .551, w: 140, h: 140 };
   const REF_W = 896, REF_H = 350;
 
   const css = `
@@ -88,35 +89,54 @@
       -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
     body.r360-playing #r360c.r360c-on { display: block; }
     #r360c { transition: opacity .45s ease; }
-    /* Fades out of the way when the screen is not being touched; any touch
-       brings it straight back (and still presses the button under it). */
-    #r360c.r360c-idle { opacity: .16; }
-    /* Dark, faintly tinted glass with a hairline border, as in the reference;
-       the fill is translucent so the game shows through. */
+    /* Fades back when the screen is not being touched; any touch brings it
+       straight back (and still presses the button under it). */
+    #r360c.r360c-idle { opacity: .45; }
+    /* The look of Xenia's own pad on iPhone (XeniOS, touch_control_shell_view_ios.mm):
+       nearly clear glass, an outline in the control's colour, a white label, and the
+       colour filling the glass only under a finger. No backdrop-filter: blurring the
+       running game under every button costs GPU time on every frame. */
     #r360c button, #r360c-stick { pointer-events: auto; position: absolute; appearance: none; margin: 0; padding: 0;
-      color: #e9eaee; font: inherit; touch-action: none;
-      background: rgba(var(--bg), .62); border: 1px solid rgba(var(--bd), .95);
+      box-sizing: border-box; isolation: isolate; border: 0; border-radius: 999px;
+      color: rgba(255,255,255,.96); font: inherit; font-weight: 700; text-shadow: 0 1px 1px rgba(0,0,0,.45);
+      touch-action: none; opacity: .92;
+      background: linear-gradient(rgba(255,255,255,.14), rgba(255,255,255,.05)) rgba(0,0,0,.18);
       display: flex; align-items: center; justify-content: center; line-height: 1;
-      transition: transform .06s ease, background-color .06s ease, border-color .06s ease; }
-    #r360c button { border-radius: 999px; }
-    /* Face buttons are short pills (50x41), not circles or ellipses. */
-    #r360c button.r360c-face { border-radius: 999px; }
+      transition: transform .09s ease-out, opacity .09s ease-out, box-shadow .09s ease-out; }
+    #r360c button::before, #r360c-stick::before, #r360c button::after, #r360c-stick::after {
+      content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: -1; }
+    /* The outline, stronger at the top. */
+    #r360c button::before, #r360c-stick::before { padding: var(--line, 2px);
+      background: linear-gradient(rgba(var(--c), var(--top, .95)), rgba(var(--c), var(--low, .6)));
+      -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+      -webkit-mask-composite: xor;
+      mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
+    /* The colour under a finger. */
+    #r360c button::after, #r360c-stick::after { opacity: 0; transition: opacity .09s ease-out; z-index: -2;
+      background: linear-gradient(135deg, rgb(var(--lit)), rgb(var(--c))); }
+    #r360c button.r360c-down, #r360c button.r360c-on-hold { opacity: 1; box-shadow: 0 0 .3em rgba(var(--c), .8), 0 0 1em rgba(var(--c), .5); }
+    #r360c button.r360c-down { transform: scale(.93); }
+    #r360c button.r360c-down::after, #r360c button.r360c-on-hold::after { opacity: .78; }
     /* Menus: only what drives them, clear of the menu text on the left. */
     #r360c[data-mode="menu"] button:not([data-id="pause"]):not([data-id="a"]):not([data-id="b"]) { display: none; }
-    #r360c button.r360c-on-hold { background: rgba(var(--bd), .95); border-color: #fff; }
-    #r360c button.r360c-down { transform: scale(.94); background: rgba(var(--bd), .7); border-color: rgba(255,255,255,.55); }
-    .r360c-gray  { --bg: 27,28,32;  --bd: 60,62,68; }
-    .r360c-amber { --bg: 52,40,22;  --bd: 120,94,48; }
-    .r360c-navy  { --bg: 18,26,40;  --bd: 44,60,86; }
-    .r360c-green { --bg: 16,32,27;  --bd: 40,74,60; }
-    .r360c-red   { --bg: 38,22,22;  --bd: 80,46,42; }
-    #r360c-stick { --bg: 27,28,32; --bd: 60,62,68; display: block; }
-    #r360c-stick .r360c-arrow { position: absolute; width: 9px; height: 9px; border: solid rgba(233,234,238,.92);
-      border-width: 0 1.6px 1.6px 0; }
+    .r360c-amber { --c: 245,186,79;  --lit: 248,207,132; }
+    .r360c-slate { --c: 153,171,196; --lit: 184,196,214; }
+    .r360c-sky   { --c: 87,184,250;  --lit: 137,205,252; }
+    .r360c-mint  { --c: 97,232,184;  --lit: 144,239,205; }
+    .r360c-coral { --c: 250,143,102; --lit: 252,177,148; }
+    .r360c-rose  { --c: 250,122,153; --lit: 252,162,184; }
+    #r360c-stick { --c: 255,255,255; --lit: 110,231,183; --top: .7; --low: .32; --line: 2.5px; display: block; opacity: .78;
+      background: linear-gradient(rgba(255,255,255,.07), rgba(255,255,255,.02)) rgba(0,0,0,.08); }
+    #r360c-stick::after { background: rgb(52,211,153); }
+    #r360c-stick.r360c-active { opacity: .88; }
+    #r360c-stick.r360c-active::after { opacity: .07; }
+    #r360c-stick .r360c-arrow { position: absolute; width: 9px; height: 9px; border: solid rgba(255,255,255,.85);
+      border-width: 0 2.4px 2.4px 0; }
     #r360c-stick .r360c-label { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
       transition: opacity .1s; }
-    #r360c-knob { position: absolute; border-radius: 50%; background: rgba(233,234,238,.16);
-      border: 1px solid rgba(233,234,238,.45); opacity: 0; transition: opacity .1s; pointer-events: none; }
+    #r360c-knob { position: absolute; box-sizing: border-box; border-radius: 50%; background: rgba(52,211,153,.3);
+      border: 1.5px solid rgba(255,255,255,.55); box-shadow: 0 0 6px rgba(0,0,0,.28);
+      opacity: 0; transition: opacity .1s; pointer-events: none; }
     #r360c-stick.r360c-active #r360c-knob { opacity: 1; }
     #r360c-stick.r360c-active .r360c-label { opacity: 0; }
     /* "Move buttons": the controls are dragged instead of pressed. */
@@ -124,13 +144,14 @@
       background: rgba(0,0,0,.45); }
     #r360c.r360c-editing { opacity: 1; }
     #r360c.r360c-editing #r360c-edit { display: block; }
-    #r360c.r360c-editing button[data-id], #r360c.r360c-editing #r360c-stick { border: 1.5px dashed rgba(255,255,255,.75); }
+    #r360c.r360c-editing button[data-id], #r360c.r360c-editing #r360c-stick { outline: 1.5px dashed rgba(255,255,255,.75); outline-offset: 3px; }
     #r360c-bar { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); text-align: center;
       font-size: 14px; }
     #r360c-bar p { margin: 0 0 12px; }
     #r360c #r360c-bar button { position: static; display: inline-block; margin: 0 5px; padding: 11px 18px; font-size: 15px;
-      background: rgba(255,255,255,.18); border: 0; color: #f5f5f7; }
-    #r360c #r360c-bar button:last-child { background: #f5f5f7; color: #000; }
+      background: rgba(255,255,255,.18); color: #f5f5f7; opacity: 1; }
+    #r360c #r360c-bar button::before, #r360c #r360c-bar button::after { content: none; }
+    #r360c #r360c-bar button:last-child { background: #f5f5f7; color: #000; text-shadow: none; }
   `;
 
   // ------------------------------------------------------------------ input
@@ -486,6 +507,8 @@
       }
       el.style.width = `${w}px`;
       el.style.height = `${h}px`;
+      const label = el === stick ? .105 : el.textContent.length > 2 ? .4 : .42;
+      el.style.fontSize = `${Math.max(12, h * label)}px`;
       el.style.left = `${Math.round(left)}px`;
       el.style.top = `${Math.round(topY)}px`;
     };
@@ -508,7 +531,7 @@
 
     // Right thumb: face diamond level with the pad, RT above it.
     const [fw, fh] = dims('a');
-    const dx = 47.5 * k, dy = 34.5 * k;
+    const dx = 46.5 * k, dy = 46.5 * k;
     const cx = W - M - fw / 2 - dx;
     const cy = padTop + sh / 2;
     put(elements.y, fw, fh, cx - fw / 2, cy - dy - fh / 2);
@@ -527,11 +550,10 @@
     }
 
     // Move pad internals.
-    stick.style.borderRadius = `${48 * k}px / ${46 * k}px`;
-    const a = 9 * k;
+    const a = 11 * k;
     const arrows = {
-      up: [sw / 2 - a / 2, 12 * k, -135], down: [sw / 2 - a / 2, sh - 12 * k - a, 45],
-      left: [16 * k, sh / 2 - a / 2, 135], right: [sw - 16 * k - a, sh / 2 - a / 2, -45],
+      up: [sw / 2 - a / 2, 17 * k, -135], down: [sw / 2 - a / 2, sh - 17 * k - a, 45],
+      left: [17 * k, sh / 2 - a / 2, 135], right: [sw - 17 * k - a, sh / 2 - a / 2, -45],
     };
     for (const [dir, [x, y, rot]] of Object.entries(arrows)) {
       const el = stick.querySelector(`.r360c-${dir}`);
@@ -540,7 +562,7 @@
       el.style.top = `${y}px`;
       el.style.transform = `rotate(${rot}deg)`;
     }
-    const kn = 40 * k;
+    const kn = .34 * sw;
     knob.style.width = knob.style.height = `${kn}px`;
     knob.style.left = `${(sw - kn) / 2}px`;
     knob.style.top = `${(sh - kn) / 2}px`;
